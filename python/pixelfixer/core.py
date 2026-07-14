@@ -9,25 +9,18 @@ Stage 1 - consensus: if >=3 of the 4 proposals agree on the output size
 2-of-4 is deliberately not enough: the methods share texture/content
 locks, so a bare majority can be a correlated failure.
 
-Stage 2 - arbitration (real disagreement): per-axis candidate pool from
-all four + autocorr's ranked list, scored by
-    normalized fused evidence + 0.2 * square-packer z
-    + 0.25 * (#sources agreeing - 1) ,
-with the smallest-qualified-peak rule (>= 0.78 of best score) that three
-agents independently converged on for harmonic hygiene. Aspect guard,
-ACF peak-train refinement, drift-aware counting.
+Stage 2 - arbitration (real disagreement): the decision policy lives in
+arbitrate.py as pure functions over proposals and evidence hooks; this
+module orchestrates (threads, evidence builds, counting) and hands it
+the data.
 """
 import numpy as np
 
+from . import arbitrate as arb
 from . import autocorr as A
 from . import runlengths as m_rl
 from . import fusion as m_fu
 from . import selfsim as m_ss
-
-AGREE_TOL = 0.02
-AGREE_BONUS = 0.25
-VC_W = 0.20
-SMALLEST_QUALIFIED = 0.78
 
 
 def _size_close(a, b):
@@ -206,26 +199,9 @@ def detect(rgba, mode: str = "full", low_memory: bool = False):
                     consensus="+".join(grp),
                     path="supermajority", voters=list(grp))
 
-    # ---- stage 2: arbitration
-    sx_ac, cand_x, ac_x = est_x
-    sy_ac, cand_y, ac_y = est_y
-
-    # detail-scale bound: a cell is flat inside, so the finest feature scale
-    # (ACF central peak half-width) caps the plausible step. 60px cells
-    # cannot coexist with 3px detail.
-    def _acf_width(ac):
-        tail = ac[32:96] if len(ac) > 40 else ac[len(ac) // 2:]
-        base = float(np.median(tail)) if len(tail) else 0.0
-        c0 = max(ac[0] - base, 1e-9)
-        for lag in range(1, min(len(ac), 64)):
-            if ac[lag] - base < 0.30 * c0:
-                return float(lag)
-        return 64.0
-    detail_cap_x = 8.0 * _acf_width(ac_x)
-    detail_cap_y = 8.0 * _acf_width(ac_y)
-
-
-    recon_at = recon.eval
+    # ---- stage 2: arbitration (pure decision policy in arbitrate.py)
+    _sx_ac, cand_x, ac_x = est_x
+    _sy_ac, cand_y, ac_y = est_y
 
     def fused_at(axis, s):
         if s < steps[0] or s > steps[-1]:
@@ -235,76 +211,12 @@ def detect(rgba, mode: str = "full", low_memory: bool = False):
     def vc_at(s):
         return max(0.0, min(vc_z(s) / 10.0, 1.0))
 
-    def pick_axis(axis, ac_cands, extent):
-        key = "step_x" if axis == "x" else "step_y"
-        sources = {n: float(props[n][key]) for n in props}
-        pool = list(sources.values()) + [s for s, _z in ac_cands[:5]]
-
-        cands = []
-        seen = []
-        for s in pool:
-            if s <= 1.2 or s > extent / 3:
-                continue
-            if any(abs(np.log(s / s2)) < 0.01 for s2 in seen):
-                continue
-            seen.append(s)
-            cands.append(s)
-        if not cands:
-            return sources.get("ac", 4.0)
-
-        rn = {s: recon_at(axis, s) for s in cands}
-        rmax = max(rn.values())
-        # a lattice must actually exist for the distillability term to mean
-        # anything; below this floor it is pure noise (warped-cell images)
-        recon_ok = rmax > 0.005
-
-        cap = detail_cap_x if axis == "x" else detail_cap_y
-        scored = []
-        for s in cands:
-            agree = sum(1 for v in sources.values()
-                        if abs(np.log(max(v, 1e-9) / s)) < AGREE_TOL)
-            sc = (fused_at(axis, s) + VC_W * vc_at(s)
-                  + AGREE_BONUS * max(0, agree - 1))
-            if recon_ok:
-                sc += 0.6 * (rn[s] / rmax)
-            if s > cap:
-                sc *= 0.35   # step incompatible with the finest detail
-            scored.append((s, sc))
-        best = max(sc for _s, sc in scored)
-        qualified = [s for s, sc in scored if sc >= SMALLEST_QUALIFIED * best]
-        return min(qualified)
-
-    with _TPE(max_workers=2) as _pool2:
-        _fx = _pool2.submit(pick_axis, "x", cand_x, w)
-        _fy = _pool2.submit(pick_axis, "y", cand_y, h)
-        sx = _fx.result()
-        sy = _fy.result()
-
-    # aspect guard: pseudo-pixel cells are never wildly non-square (worst
-    # confirmed real case is 1.5:1). On wild disagreement, prefer the FINER
-    # step when it has real support on its own axis: a too-fine grid loses
-    # nothing (pure subdivision) while a too-coarse grid destroys detail.
-    if abs(np.log(sx / sy)) > 0.45:
-        s_fine, ax_fine = (sx, "x") if sx < sy else (sy, "y")
-        if fused_at(ax_fine, s_fine) >= 0.35:
-            sx = sy = s_fine
-    if abs(np.log(sx / sy)) > 0.45:
-        def _both(s):
-            rx, ry = recon_at("x", s), recon_at("y", s)
-            r_term = 0.5 * (rx + ry) / max(rx, ry, 1e-9)                 if max(rx, ry) > 0.005 else 0.0
-            v = r_term + fused_at("x", s)                 + fused_at("y", s) + 2 * VC_W * vc_at(s)
-            if s > min(detail_cap_x, detail_cap_y):
-                v *= 0.35
-            return v
-        sx, sy = (sx, sx) if _both(sx) >= _both(sy) else (sy, sy)
-
-    sx = A.refine_step_acf(ac_x, sx)
-    sy = A.refine_step_acf(ac_y, sy)
-
-    if abs(np.log(sx / sy)) < 0.08 and abs(sx - sy) > 1e-6:
-        s = 2.0 * sx * sy / (sx + sy)
-        sx = A.refine_step_acf(ac_x, s)
-        sy = A.refine_step_acf(ac_y, s)
+    hooks = arb.EvidenceHooks(fused_at=fused_at, vc_at=vc_at,
+                              recon_at=recon.eval)
+    sx, sy = arb.arbitrate(
+        {n: float(p["step_x"]) for n, p in props.items()},
+        {n: float(p["step_y"]) for n, p in props.items()},
+        cand_x, cand_y, ac_x, ac_y, w, h, hooks)
 
     n_cols = A.local_count(maps_x, 1, w, sx)
     n_rows = A.local_count(maps_y, 0, h, sy)
