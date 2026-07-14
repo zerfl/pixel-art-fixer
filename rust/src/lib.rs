@@ -1,5 +1,6 @@
 pub mod acf;
 pub mod autocorr;
+pub mod colorspace;
 pub mod core;
 pub mod fusionchan;
 pub mod gray;

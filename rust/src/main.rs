@@ -76,7 +76,7 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.len() < 3 {
         eprintln!("usage: pixelfixer <command> ...");
-        eprintln!("  process    <image> <out.png> [full|fast]  detect + reconstruct (default full)");
+        eprintln!("  process    <image> <out.png> [full|fast] [snap]  detect + reconstruct (default full)");
         eprintln!("  fast       <image...>                   fast consensus detection, JSON per line");
         eprintln!("  recon      <image> <sx> <sy> <cols> <rows> <out.png> [dark]");
         eprintln!("  autocorr   <image...>                   single-channel detection (debug)");
@@ -106,11 +106,12 @@ fn main() {
             }
         }
         "process" => {
-            // process <image> <out.png> [full|fast] : detect + reconstruct.
+            // process <image> <out.png> [full|fast] [snap] : detect + reconstruct.
             // Full mode is the default (production setting).
             let path = &args[2];
             let out_path = &args[3];
             let mode = args.get(4).map(|s| s.as_str()).unwrap_or("full");
+            let snap = args.get(5).map(|s| s == "snap").unwrap_or(false);
             let fail = |msg: &str| -> ! {
                 eprintln!("{{\"file\": {:?}, \"error\": {:?}}}", path, msg);
                 std::process::exit(1);
@@ -138,7 +139,7 @@ fn main() {
             let t0 = std::time::Instant::now();
             let r = reconstruct::reconstruct(
                 img.as_raw(), w, h, d.step_x, d.step_y,
-                d.cols as usize, d.rows as usize, false,
+                d.cols as usize, d.rows as usize, snap, false,
             );
             let recon_s = t0.elapsed().as_secs_f64();
             let buf = match image::RgbaImage::from_raw(r.cols as u32, r.rows as u32, r.rgba) {
@@ -167,7 +168,7 @@ fn main() {
             let img = image::open(path).unwrap().to_rgba8();
             let (w, h) = (img.width() as usize, img.height() as usize);
             let t0 = std::time::Instant::now();
-            let r = reconstruct::reconstruct(img.as_raw(), w, h, sx, sy, cols, rows, dark);
+            let r = reconstruct::reconstruct(img.as_raw(), w, h, sx, sy, cols, rows, false, dark);
             let dt = t0.elapsed().as_secs_f64();
             let buf = image::RgbaImage::from_raw(r.cols as u32, r.rows as u32, r.rgba)
                 .expect("size");

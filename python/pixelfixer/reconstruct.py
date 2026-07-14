@@ -449,7 +449,7 @@ def reconstruct(rgba: np.ndarray, step_x: float, step_y: float,
 
     if palette_snap:
         # global palette from cell colors; snap in Oklab
-        from .colorspace import srgb_to_oklab, oklab_to_srgb
+        from .colorspace import srgb_to_oklab
         try:
             import cv2
             k = int(min(48, max(8, n ** 0.5 // 2)))

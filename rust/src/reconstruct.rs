@@ -1,6 +1,5 @@
 //! Reconstruction: detected grid -> native-resolution pixel art.
-//! Mirrors pixelfixer/reconstruct.py (color="mode" path; palette_snap is not
-//! ported - the server API default is palette_snap=False).
+//! Mirrors pixelfixer/reconstruct.py (color="mode" path).
 
 use rayon::prelude::*;
 
@@ -454,6 +453,7 @@ pub fn reconstruct(
     step_y: f64,
     cols: usize,
     rows: usize,
+    palette_snap: bool,
     dark_stroke: bool,
 ) -> ReconOut {
     let sat = Sat::new(rgba, w, h);
@@ -742,6 +742,43 @@ pub fn reconstruct(
                     }
                 }
             }
+        }
+    }
+
+    // global palette from cell colors; snap in Oklab. Deterministic xorshift
+    // k-means (bit-parity with cv2.kmeans is impossible; see kmeans.rs).
+    // Python no-ops via try/except when cv2 rejects n < k.
+    let k = ((n as f64).sqrt() / 2.0).floor().clamp(8.0, 48.0) as usize;
+    if palette_snap && n >= k {
+        let points: Vec<[f32; 3]> = out
+            .iter()
+            .map(|c| [c[0] as f32, c[1] as f32, c[2] as f32])
+            .collect();
+        let centers = crate::kmeans::kmeans(&points, k, 12, 0.5, 2, 42);
+        let cf64: Vec<[f64; 3]> = centers
+            .iter()
+            .map(|c| [c[0] as f64, c[1] as f64, c[2] as f64])
+            .collect();
+        let clab: Vec<[f64; 3]> = cf64
+            .iter()
+            .map(|&c| crate::colorspace::srgb_to_oklab(c))
+            .collect();
+        for ci in 0..n {
+            let lab = crate::colorspace::srgb_to_oklab(out[ci]);
+            let mut best = 0usize;
+            let mut bd = f64::INFINITY;
+            for (j, cl) in clab.iter().enumerate() {
+                let mut d = 0f64;
+                for ch in 0..3 {
+                    let e = lab[ch] - cl[ch];
+                    d += e * e;
+                }
+                if d < bd {
+                    bd = d;
+                    best = j;
+                }
+            }
+            out[ci] = cf64[best];
         }
     }
 

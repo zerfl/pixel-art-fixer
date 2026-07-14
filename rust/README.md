@@ -19,8 +19,9 @@ Dependencies (pure Rust): `image`, `rustfft`, `rayon`, `serde`.
 ## Commands
 
 ```bash
-# detect + reconstruct, writing the fixed image (mode defaults to full)
-pixelfixer process    <image> <out.png> [full|fast]
+# detect + reconstruct, writing the fixed image (mode defaults to full;
+# "snap" enables the optional Oklab palette snap)
+pixelfixer process    <image> <out.png> [full|fast] [snap]
 
 # detection only, one JSON line per image
 pixelfixer full       <image...>
@@ -66,7 +67,11 @@ strings verbatim. The one accepted divergence is recorded with its reason in
 distillability quantization uses cv2 k-means in Python and this crate's
 deterministic xorshift port, shifting one axis by two rows. Reconstruction
 is pixel-exact against the reference on identical grids (spot-checked over
-fixtures and examples). See `docs/adr/0001` for the verification policy.
+fixtures and examples), except with the opt-in palette snap: its k-means has
+the same cv2-vs-xorshift caveat, so snapped output is deterministic but not
+bit-exact across implementations (no parity impact — the runner compares
+detection fields only, and no parity caller enables snap). See
+`docs/adr/0001` for the verification policy.
 
 The algorithm is documented in full in
 [`../docs/HOW_IT_WORKS.md`](../docs/HOW_IT_WORKS.md).
