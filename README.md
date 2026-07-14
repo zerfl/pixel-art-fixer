@@ -71,9 +71,13 @@ robust converter available:
 - **Reconstruction that preserves detail.** Once the grid is known, cells are
   pooled with border-aware, center-weighted sampling that resists the bleed
   living at cell edges, keeping single-pixel outlines and rare local colors.
-- **Verified and fast.** Every result is checked against a graded ground-truth
-  benchmark. The Rust core is 11-24x faster than the reference at 2.5-4x lower
-  memory, converting a typical image in well under a second.
+- **Verified and fast.** Development was driven by a graded ground-truth
+  benchmark (its scores are quoted throughout the docs as historical record);
+  the repository now ships its own verification stack - synthetic images with
+  construction-known grids, golden behavior snapshots, and a Python/Rust
+  parity runner (see `docs/adr/0001`). The Rust core is 11-24x faster than
+  the reference at 2.5-4x lower memory, converting a typical image in well
+  under a second.
 
 ![A gallery of conversions: koi pond, dragon, raven, lighthouse, frog, and mech, each shown as fake input and true-pixel output](docs/images/examples.png)
 

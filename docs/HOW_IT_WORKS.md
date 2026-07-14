@@ -10,6 +10,15 @@ The design choices below were settled empirically, by benchmarking each method
 against a set of user-graded ground-truth images. Where a number is quoted (for
 example "17 of 26 exact"), it is the score that decided the choice.
 
+> **Note (2026-07):** the graded benchmark is no longer available; quoted
+> scores are historical record, tuning constants are frozen, and the
+> repository verifies itself with construction-truth synthetics, golden
+> snapshots, and a Python/Rust parity runner - see
+> [`adr/0001-graded-benchmark-unavailable.md`](adr/0001-graded-benchmark-unavailable.md).
+> Module references in this document predate two refactors: the stage-2
+> decision rules of §5 now live in `arbitrate.py`, and the elastic-chain DP
+> lives in `lattice.py` where reconstruction actually uses it (§10 note).
+
 ---
 
 ## 1. The problem
@@ -637,7 +646,11 @@ target for the port.
   phase-blind and lock to the *modal* spacing, not the count-defining *mean*.
   The last ~3% under slow drift needs a phase-tracking boundary counter
   (walker/DP), which the detector does not run in the count stage. Off by ~5
-  rows (tolerance 3).
+  rows (tolerance 3). *Evaluated 2026-07:* counting with the fixed-count
+  elastic chain (`lattice.count_cells`) does **not** fix this — its uniform
+  target lattice cannot reach boundaries that accumulated drift pushes beyond
+  ~0.45·step, so the true count scores worse than the modal one. The fix
+  still requires *local-phase* boundary tracking (see ADR-0001).
 - **Dither-locked images.** Within-cell dither is *real* signal below the true
   step, so reconstruction error keeps improving under `s`, and comb-minus-anti-
   comb structurally zeroes the true step when strong `s/2` texture exists.
@@ -670,9 +683,11 @@ The detector distils a multi-method development effort and four reference works.
 - **spritefusion-pixel-snapper** — the key trick **quantize before profiling**
   (k-means to ~16 colours turns AA ramps into hard steps at true boundaries and
   suppresses jpeg noise) and per-boundary (non-uniform) cuts for drift. Its
-  greedy walker cascades errors; we replaced it with a globally-optimal
-  lattice-anchored elastic-chain DP (`lattice_dp`) plus per-band warp
-  refinement.
+  greedy walker cascades errors; the globally-optimal lattice-anchored
+  elastic-chain DP that replaced it lives in `lattice.py` and competes as a
+  reconstruction cut candidate, adopted per axis wherever it reduces
+  within-cell variance (it wins on all four example images), plus per-band
+  warp refinement.
 - **Kopf, Shamir, Peers — Content-Adaptive Image Downscaling** (SIGGRAPH Asia
   2013) — bilateral kernels (spatial × colour Gaussians in CIELAB) jointly
   optimised by constrained EM so kernels reconstruct the input. The idea that a

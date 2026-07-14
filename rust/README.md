@@ -57,14 +57,16 @@ run a few processes in parallel.
 
 ## Parity with the reference
 
-Every module is verified against the Python reference on a graded benchmark
-before it counts as ported: detection results are identical (the one difference
-across the bench is a single row on an image both implementations mis-grade
-identically), and reconstruction is pixel-exact on the large majority of images,
-the rest differing only on a fraction of a percent of cells from float tie
-ordering. Detection is robust to the one legitimate source of divergence (JPEG
-decoders differ in their IDCT), so pixel-exact comparison is meaningful on PNG
-inputs.
+Parity is enforced by `tools/parity.py` (repo root): it runs both
+implementations over every committed synthetic fixture (`testdata/synth/`,
+ground truth known by construction) and every example image, in both modes,
+comparing counts exactly, steps to 1e-3 relative, and the decision-path
+strings verbatim. The one accepted divergence is recorded with its reason in
+`testdata/parity_known.json`: on frog.png's arbitrated path the
+distillability quantization uses cv2 k-means in Python and this crate's
+deterministic xorshift port, shifting one axis by two rows. Reconstruction
+is pixel-exact against the reference on identical grids (spot-checked over
+fixtures and examples). See `docs/adr/0001` for the verification policy.
 
 The algorithm is documented in full in
 [`../docs/HOW_IT_WORKS.md`](../docs/HOW_IT_WORKS.md).

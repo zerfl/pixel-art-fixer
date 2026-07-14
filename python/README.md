@@ -58,14 +58,16 @@ result = process(image_bytes, low_memory=True)
 
 | module            | role                                                       |
 |-------------------|------------------------------------------------------------|
-| `core.py`         | the consensus + arbitration orchestrator (`detect`)        |
+| `core.py`         | orchestration: detectors, consensus stages, counting       |
+| `arbitrate.py`    | stage-2 decision policy (pure functions over evidence)     |
 | `autocorr.py`     | banded-autocorrelation detector (precision leader)         |
 | `runlengths.py`   | boundary-distance comb detector (fastest)                  |
 | `selfsim.py`      | shift self-similarity detector (drift-robust)              |
 | `fusion.py`, `channels.py` | fused spectral / tile evidence for arbitration    |
 | `varcontrast.py`  | within-cell variance "square packer"                       |
-| `reconsearch.py`  | distillability score (the octave/harmonic arbiter)         |
-| `reconstruct.py`  | grid to true-pixel image (phase solve, cuts, pooling)      |
+| `reconsearch.py`  | distillability evidence (the octave/harmonic arbiter)      |
+| `lattice.py`      | elastic-chain boundary DP: cut solving, count metrics      |
+| `reconstruct.py`  | grid to true-pixel image (plan_cuts, pooling)              |
 | `quantize.py`, `colorspace.py` | color helpers (k-means, Oklab)                |
 | `api.py`          | server entry point (`process`)                             |
 | `cli.py`          | command-line interface                                     |
@@ -73,3 +75,15 @@ result = process(image_bytes, low_memory=True)
 The algorithm is documented in full in
 [`../docs/HOW_IT_WORKS.md`](../docs/HOW_IT_WORKS.md). For servers and batch jobs,
 the [Rust core](../rust/) produces identical answers 11-24x faster.
+
+## Tests
+
+```bash
+pip install -r requirements.txt && pip install -e .[dev]
+pytest                        # synthetic-truth suite + goldens (~90s)
+python ../tools/parity.py     # Python vs Rust (build the Rust core first)
+```
+
+Synthetic cases have construction-known grids; goldens pin behavior on
+`examples/` (regenerate deliberately via `../tools/gen_goldens.py`). The
+verification policy is `../docs/adr/0001-graded-benchmark-unavailable.md`.
