@@ -1,7 +1,6 @@
 """pixelfixer - grid detection for converting fake pixel art into true pixel art.
 
-detect(rgba) -> dict(step_x, step_y, cols, rows, phase_x, phase_y,
-                     consensus, path, voters)
+detect(rgba) -> dict(step_x, step_y, cols, rows, consensus, path, voters)
 
 Architecture (see docs/HOW_IT_WORKS.md for the full technical documentation):
   1. three cheap phase-free detectors run first:

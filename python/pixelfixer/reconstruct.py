@@ -247,13 +247,16 @@ def _warped_cell_index(w, h, xs_bands, x_edges, ys_bands, y_edges,
 
 def reconstruct(rgba: np.ndarray, step_x: float, step_y: float,
                 cols: int, rows: int,
-                palette_snap: bool = True,
+                palette_snap: bool = False,
                 use_phase: bool = True,
                 use_snap: bool = True,
-                color: str = "auto",
+                color: str = "mode",
                 dark_stroke: bool = False,
                 std_thresh: float = 0.085) -> np.ndarray:
     """Detected grid -> native pixel art (uint8 RGBA (rows, cols, 4)).
+
+    Defaults match the shipping callers (api.process, the CLI, the Rust
+    core): binned-mode pooling, no palette snap.
 
     color: "mode" (default-best: 5-bit binned local mode, center-weighted
     votes, global bin means) | "cw" center-weighted mean | "auto" cw with
@@ -392,24 +395,26 @@ def reconstruct(rgba: np.ndarray, step_x: float, step_y: float,
         # color is much brighter than its darkest pixels AND those dark
         # pixels are a minority (a 1px outline clipping the cell), re-vote
         # among the dark pixels only. Preserves outlines mode voting drops.
-        if not dark_stroke:
-            out_final = out
-        T = 38.0 / 255.0
-        luma_px = (0.299 * rgb[:, 0] + 0.587 * rgb[:, 1] + 0.114 * rgb[:, 2])
-        min_luma = np.full(n, 2.0)
-        np.minimum.at(min_luma, cell, luma_px)
-        out_luma = (0.299 * out[:, 0] + 0.587 * out[:, 1] + 0.114 * out[:, 2])
-        dark_cut = min_luma + np.maximum(8.0 / 255.0, 0.35 * T)
-        dark_px = luma_px <= dark_cut[cell]
-        dark_cnt = np.bincount(cell, weights=dark_px.astype(float), minlength=n)
-        need = ((out_luma - min_luma >= T)
-                & (dark_cnt >= np.maximum(2, 0.08 * cnt))   # not lone noise
-                & (dark_cnt <= np.ceil(0.42 * cnt)))
-        sel = need[cell] & dark_px
-        if dark_stroke and sel.any():
-            dark_col = _binned_mode(sel)
-            ok = need & ~np.isnan(dark_col[:, 0])
-            out[ok] = dark_col[ok]
+        if dark_stroke:
+            T = 38.0 / 255.0
+            luma_px = (0.299 * rgb[:, 0] + 0.587 * rgb[:, 1]
+                       + 0.114 * rgb[:, 2])
+            min_luma = np.full(n, 2.0)
+            np.minimum.at(min_luma, cell, luma_px)
+            out_luma = (0.299 * out[:, 0] + 0.587 * out[:, 1]
+                        + 0.114 * out[:, 2])
+            dark_cut = min_luma + np.maximum(8.0 / 255.0, 0.35 * T)
+            dark_px = luma_px <= dark_cut[cell]
+            dark_cnt = np.bincount(cell, weights=dark_px.astype(float),
+                                   minlength=n)
+            need = ((out_luma - min_luma >= T)
+                    & (dark_cnt >= np.maximum(2, 0.08 * cnt))  # not lone noise
+                    & (dark_cnt <= np.ceil(0.42 * cnt)))
+            sel = need[cell] & dark_px
+            if sel.any():
+                dark_col = _binned_mode(sel)
+                ok = need & ~np.isnan(dark_col[:, 0])
+                out[ok] = dark_col[ok]
     else:
         out = cw.copy()
         if color == "auto":

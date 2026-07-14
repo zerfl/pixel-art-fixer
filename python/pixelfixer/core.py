@@ -17,8 +17,6 @@ with the smallest-qualified-peak rule (>= 0.78 of best score) that three
 agents independently converged on for harmonic hygiene. Aspect guard,
 ACF peak-train refinement, drift-aware counting.
 """
-import sys, os
-
 import numpy as np
 
 from . import autocorr as A
@@ -85,7 +83,7 @@ def detect(rgba, mode: str = "full", low_memory: bool = False):
             cols = int(round((a["cols"] + b["cols"]) / 2))
             rows = int(round((a["rows"] + b["rows"]) / 2))
             return dict(step_x=float(w / cols), step_y=float(h / rows),
-                        cols=cols, rows=rows, phase_x=0.0, phase_y=0.0,
+                        cols=cols, rows=rows,
                         consensus="fast:ac+rl(S)",
                         path="fast", voters=["ac", "rl"])
 
@@ -106,14 +104,12 @@ def detect(rgba, mode: str = "full", low_memory: bool = False):
                 if _size_close(a, b):
                     return dict(step_x=a["step_x"], step_y=a["step_y"],
                                 cols=a["cols"], rows=a["rows"],
-                                phase_x=0.0, phase_y=0.0,
                                 consensus=f"fastmode:{names[i]}+{names[j]}",
                                 path="fastmode_agree",
                                 voters=[names[i], names[j]])
         a = props.get("ac") or props[names[0]]
         return dict(step_x=a["step_x"], step_y=a["step_y"],
                     cols=a["cols"], rows=a["rows"],
-                    phase_x=0.0, phase_y=0.0,
                     consensus="fastmode:lowconf",
                     path="fastmode_lowconf", voters=[])
     if "maps_x" not in shared:      # ac thread failed; rebuild serially
@@ -136,7 +132,7 @@ def detect(rgba, mode: str = "full", low_memory: bool = False):
             cols = int(np.median([props[n]["cols"] for n in agree]))
             rows = int(np.median([props[n]["rows"] for n in agree]))
             return dict(step_x=float(w / cols), step_y=float(h / rows),
-                        cols=cols, rows=rows, phase_x=0.0, phase_y=0.0,
+                        cols=cols, rows=rows,
                         consensus="fast:" + "+".join(agree),
                         path="fast", voters=list(agree))
 
@@ -212,11 +208,8 @@ def detect(rgba, mode: str = "full", low_memory: bool = False):
         grp = groups[0][2]
         cols = int(np.median([props[n]["cols"] for n in grp]))
         rows = int(np.median([props[n]["rows"] for n in grp]))
-        base = props["ac"] if "ac" in grp else props[grp[0]]
         return dict(step_x=float(w / cols), step_y=float(h / rows),
                     cols=cols, rows=rows,
-                    phase_x=base.get("phase_x", 0.0),
-                    phase_y=base.get("phase_y", 0.0),
                     consensus="+".join(grp),
                     path="supermajority", voters=list(grp))
 
@@ -330,5 +323,5 @@ def detect(rgba, mode: str = "full", low_memory: bool = False):
 
     return dict(step_x=float(w / n_cols), step_y=float(h / n_rows),
                 cols=int(round(n_cols)), rows=int(round(n_rows)),
-                phase_x=0.0, phase_y=0.0, consensus="arbitrated",
+                consensus="arbitrated",
                 path="arbitrated", voters=[])

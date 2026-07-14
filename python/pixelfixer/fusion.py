@@ -23,7 +23,7 @@ Channels recorded per (axis, step):
 import numpy as np
 
 from .channels import (                                   # noqa: E402
-    axis_profiles, band_profiles, is_jpeg_suspect, is_jpeg_lattice,
+    axis_profiles, band_profiles,
     _PooledProfile, _comb_score, _rayleigh_score, _lattice_refine,
     _grad_maps, _tile_peaks, _tiles_ray_z,
     _axis_spectrum, _spectral_background, _spectral_z,
