@@ -42,6 +42,9 @@ from typing import Optional
 import numpy as np
 from scipy.ndimage import gaussian_filter1d, maximum_filter1d
 
+from .lattice import (axis_chain as _axis_chain,        # noqa: F401
+                      lattice_dp, normalise as _normalise)
+
 
 # ---------------------------------------------------------------- profiles
 
@@ -91,14 +94,6 @@ def axis_profiles(rgba: np.ndarray) -> dict:
     return {"e1x": e1x, "e1y": e1y, "e2x": e2x, "e2y": e2y}
 
 
-def _normalise(profile: np.ndarray) -> np.ndarray:
-    interior = profile[1:-1]
-    if interior.size == 0:
-        return profile.astype(np.float64)
-    scale = np.percentile(interior, 95)
-    if scale <= 0:
-        scale = interior.max() if interior.max() > 0 else 1.0
-    return np.clip(profile / (scale + 1e-9), 0.0, 1.5)
 
 
 # ------------------------------------------------------- period estimation
@@ -826,30 +821,6 @@ def _evidence_refine_step(ev: _AxisEvidence, step: float) -> tuple[float, float,
 
 
 
-def _chain_energy_z(profile: np.ndarray, step: float, phase: float) -> float:
-    """How well a full elastic chain at `step` explains the profile.
-
-    Runs the lattice DP and z-scores the mean edge energy under the chosen
-    cuts, corrected for the expected max-of-window inflation, so candidates
-    with different window sizes compare fairly. The decisive test under
-    heavy jitter: a true step snaps every cut onto a peak, a wrong step
-    cannot."""
-    n = len(profile) - 1
-    if step < 1.5 or step > n / 3:
-        return -1e9
-    chain = lattice_dp(profile, step, phase,
-                       n_targets=max(1, int(round(n / step)) - 1))
-    if len(chain) < 3:
-        return -1e9
-    norm = gaussian_filter1d(_normalise(profile), sigma=0.6)
-    interior = norm[1:-1]
-    base_mean = float(interior.mean())
-    base_std = float(interior.std()) + 1e-9
-    D = max(1, int(round(step * 0.45)))
-    inflation = np.sqrt(2.0 * np.log(2 * D + 1))
-    K = len(chain)
-    return float((norm[chain].mean() - base_mean - base_std * inflation)
-                 / (base_std / np.sqrt(K)))
 
 
 def estimate_period_ev(ev: _AxisEvidence, min_step: float = 2.0,
@@ -1018,128 +989,6 @@ def estimate_axis(e1: np.ndarray, e2: np.ndarray,
 # ------------------------------------------------------------ cut placement
 
 
-def lattice_dp(profile: np.ndarray, step: float, phase: float,
-               n_targets: Optional[int] = None,
-               dev_ratio: float = 0.45, stiffness: float = 4.0,
-               anchor: float = 0.5, margin: float = 0.35) -> np.ndarray:
-    """Fixed-count lattice-anchored elastic dynamic program.
-
-    The period estimate is sub-pixel accurate, so the number of boundaries is
-    *known*: one per lattice target phase + k*step. Each is allowed to deviate
-    within +-dev_ratio*step to land on real edge energy, paying quadratic
-    penalties on spacing irregularity (stiffness) and on distance from its
-    target (anchor). Fixing the count removes the stretch/squeeze bias a free
-    chain has in flat image regions, and the DP is globally optimal.
-
-    Returns integer positions of the interior chain elements (cuts or knots).
-    """
-    norm = gaussian_filter1d(_normalise(profile), sigma=0.6)
-    n = len(norm) - 1
-    D = max(1, int(round(step * dev_ratio)))
-
-    lo_t, hi_t = step * margin, n - step * margin
-    k0 = int(np.ceil((lo_t - phase) / step))
-    k1 = int(np.floor((hi_t - phase) / step))
-    if k1 < k0:
-        return np.array([], dtype=int)
-    targets = phase + np.arange(k0, k1 + 1) * step
-
-    # the period estimate is accurate, so the boundary count is known;
-    # phase noise must not add or drop a cell
-    if n_targets is not None and n_targets >= 1:
-        while len(targets) > n_targets:
-            targets = targets[1:] if targets[0] < n - targets[-1] else targets[:-1]
-        while len(targets) < n_targets:
-            lo_gap = targets[0]
-            hi_gap = n - targets[-1]
-            if lo_gap >= hi_gap:
-                targets = np.concatenate([[targets[0] - step], targets])
-            else:
-                targets = np.concatenate([targets, [targets[-1] + step]])
-        targets = np.clip(targets, 1.0, n - 1.0)
-    K = len(targets)
-
-    wins = []
-    for t in targets:
-        c = int(round(t))
-        wins.append(np.arange(max(1, c - D), min(n - 1, c + D) + 1))
-
-    NEG = -1e18
-    prev_score = None
-    parents: list = []
-    for k in range(K):
-        win = wins[k]
-        gain = norm[win] - anchor * ((win - targets[k]) / step) ** 2
-        if k == 0:
-            score = gain
-            parents.append(None)
-        else:
-            pw = wins[k - 1]
-            d = (win[:, None] - pw[None, :] - step) / step
-            trans = prev_score[None, :] - stiffness * d ** 2
-            trans = np.where(win[:, None] > pw[None, :], trans, NEG)
-            bi = np.argmax(trans, axis=1)
-            score = trans[np.arange(len(win)), bi] + gain
-            parents.append(bi)
-        prev_score = score
-
-    out = np.empty(K, dtype=int)
-    j = int(np.argmax(prev_score))
-    for k in range(K - 1, -1, -1):
-        out[k] = wins[k][j]
-        if parents[k] is not None:
-            j = int(parents[k][j])
-    return out
-
-
-
-def _axis_chain(profile: np.ndarray, step: float, phase: float,
-                extent: int, mode: str) -> np.ndarray:
-    """DP chain for one axis, resolving ambiguous cell counts.
-
-    When extent/step falls near a half cell, both candidate counts are tried
-    and the chain whose cuts capture more edge energy wins."""
-    r = extent / step
-    base = int(round(r))
-    counts = {base, base - 1, base + 1}
-    if abs(r - base) > 0.15:
-        counts.update({base - 2, base + 2})
-    counts = {c for c in counts if c >= 1}
-
-    norm = gaussian_filter1d(_normalise(profile), sigma=0.6)
-    best_chain, best_e = None, -1e18
-    for c in sorted(counts):
-        nt = (c - 1) if mode == "cut" else c
-        if nt < 1:
-            chain = np.array([], dtype=int)
-            e = 0.0
-        else:
-            s = extent / c
-            chain = lattice_dp(profile, s, phase, n_targets=nt)
-            e = float(norm[chain].mean()) if len(chain) else -1e18
-            e -= 0.08 * abs(c - r)   # stay close to the step-implied count
-            frac_int = abs(extent / c - round(extent / c))
-            e += 0.06 * max(0.0, 1.0 - 4.0 * frac_int)  # integer steps common
-            if len(chain) > 3:
-                # true grids have regular spacing even when they drift;
-                # wrong counts force irregular squeezes
-                sp = np.diff(chain)
-                e -= 0.30 * float(sp.std()) / max(float(sp.mean()), 1e-9)
-        if e > best_e:
-            best_e, best_chain = e, chain
-    return best_chain if best_chain is not None else np.array([], dtype=int)
-
-
-def chain_to_cuts(positions: np.ndarray, extent: int, mode: str) -> np.ndarray:
-    """Interior chain positions -> full cut array [0 .. extent]."""
-    if mode == "knot":
-        if len(positions) < 2:
-            return np.array([0, extent], dtype=int)
-        mids = (positions[:-1] + positions[1:] + 1) // 2
-        cuts = np.concatenate([[0], mids, [extent]])
-    else:
-        cuts = np.concatenate([[0], positions, [extent]])
-    return np.unique(np.clip(cuts, 0, extent))
 
 
 # ----------------------------------------------------------- warp refinement

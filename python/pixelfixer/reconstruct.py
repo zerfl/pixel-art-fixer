@@ -20,6 +20,8 @@ from __future__ import annotations
 
 import numpy as np
 
+from .lattice import comb_phase
+
 
 def _axis_profile(rgba: np.ndarray, axis: int) -> np.ndarray:
     """|d1| of luminance summed across the perpendicular axis."""
@@ -87,34 +89,6 @@ def _best_phase(rgba: np.ndarray, step_x: float, step_y: float,
             if v < best[2]:
                 best = (px, py, v)
     return best[0], best[1]
-
-
-def _comb_phase(profile: np.ndarray, step: float) -> tuple:
-    """(phase, strength): sub-pixel comb phase of the cut-energy profile.
-
-    Synthetic upscales have phase ~0 and razor-sharp combs; real images
-    wobble. Strength (peak/mean of the phase response) gates whether the
-    comb is trusted over the variance sweep."""
-    n = len(profile)
-    if step < 1.5 or n < 3 * step:
-        return 0.0, 0.0
-    n_ph = max(8, int(round(step * 4)))
-    phases = np.arange(n_ph) * (step / n_ph)
-    ks = np.arange(0, int((n - 2) / step) + 1)
-    pos = phases[:, None] + ks[None, :] * step
-    valid = pos <= n - 2
-    i0 = np.clip(pos.astype(int), 0, n - 2)
-    f = pos - i0
-    vals = profile[i0] * (1 - f) + profile[i0 + 1] * f
-    resp = (vals * valid).sum(1) / np.maximum(valid.sum(1), 1)
-    b = int(np.argmax(resp))
-    strength = float(resp[b] / (resp.mean() + 1e-9))
-    # parabolic sub-bin refinement (cyclic)
-    lo, hi = resp[(b - 1) % n_ph], resp[(b + 1) % n_ph]
-    denom = (lo - 2 * resp[b] + hi)
-    d = 0.5 * (lo - hi) / denom if abs(denom) > 1e-12 else 0.0
-    ph = (phases[b] + np.clip(d, -1, 1) * (step / n_ph)) % step
-    return float(ph), strength
 
 
 def _snapped_cuts(profile: np.ndarray, step: float, phase: float,
@@ -271,8 +245,8 @@ def reconstruct(rgba: np.ndarray, step_x: float, step_y: float,
     prof_y = np.concatenate([[0], _axis_profile(rgba, 1)])
 
     if use_phase:
-        px, sx_str = _comb_phase(prof_x, step_x)
-        py, sy_str = _comb_phase(prof_y, step_y)
+        px, sx_str = comb_phase(prof_x, step_x)
+        py, sy_str = comb_phase(prof_y, step_y)
         if min(sx_str, sy_str) < 1.35:   # mushy: comb unreliable
             px, py = _best_phase(rgba, step_x, step_y, sat)
     else:
