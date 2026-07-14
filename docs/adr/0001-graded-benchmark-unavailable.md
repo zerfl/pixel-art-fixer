@@ -49,9 +49,8 @@ cannot be shipped, re-run, or extended.
   (see `lattice.count_cells`): the uniform-target elastic chain cannot
   reach boundaries that accumulated drift pushes beyond ~0.45*step, so
   at the true count it scores worse than at the modal count. The
-  slow-drift counting limitation in HOW_IT_WORKS #9 stands; the
-  principled fix is a local-phase boundary tracker, which is future
-  work and must be validated on the synthetic drift cases.
+  local-phase boundary tracker that replaced it shipped under this
+  policy, validated on the synthetic drift cases — see ADR-0002.
 - The DP **cut placement** upgrade did ship (variance-gated, commit
   history has per-image deltas): adopted only where it measurably
   reduces within-cell variance, which the goldens then re-pinned.

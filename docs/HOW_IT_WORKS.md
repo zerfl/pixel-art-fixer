@@ -531,7 +531,17 @@ score = fused_at(s) + 0.20·vc_at(s) + 0.25·max(0, agree − 1)
   because local windows jitter by ~1 cell on clean images and ungated drift
   integration regressed the bench to 11/26. Both the autocorr and runlengths
   agents converged on `cols = Σ width_i/s_i` independently. This defeats
-  **count-under-drift** (failure class 3).
+  **count-under-drift** (failure class 3) for long axes.
+- **Local-phase boundary tracking** (`phasetrack.py`, ADR-0002): below
+  `local_count`'s 96-cell gate — and at the `fast:ac+rl(S)` early exit, which
+  returns modal counts before any counting stage runs — drift used to win. The
+  tracker builds a windowed local step field, and only when the field shows a
+  systematic trend (thirds-mean contrast ≥ 0.09·s0, vs ≤ 0.068 on every
+  non-drift axis measured) runs a Viterbi DP over cut positions whose
+  transition prior follows the *local* step, counting boundaries crossed edge
+  to edge. Adopted counts must differ from uniform by ≥ 2 cells; adoption at
+  the early exit renames the consensus to `fast:ac+rl(S)+track`. On non-drift
+  images the tracker declines and the output is byte-identical.
 
 ### 5.5 In-detector reconciliation (`autocorr.detect`)
 
@@ -640,17 +650,20 @@ target for the port.
   find; selfsim, runlengths, and the combs all read the ~2.6 px texture. The
   labelled 8 px is essentially a guess. Only a block-variance criterion carries
   any signal here, and even it is marginal.
-- **Slow drift counting.** The raven rows: every measurement (ACF, k-means
-  labels, Fourier, per-tile) says the local vertical pitch is 6.72–6.73 px,
-  while the truth implies an average of 6.542 (1086/166). ACF and run combs are
-  phase-blind and lock to the *modal* spacing, not the count-defining *mean*.
-  The last ~3% under slow drift needs a phase-tracking boundary counter
-  (walker/DP), which the detector does not run in the count stage. Off by ~5
-  rows (tolerance 3). *Evaluated 2026-07:* counting with the fixed-count
-  elastic chain (`lattice.count_cells`) does **not** fix this — its uniform
-  target lattice cannot reach boundaries that accumulated drift pushes beyond
-  ~0.45·step, so the true count scores worse than the modal one. The fix
-  still requires *local-phase* boundary tracking (see ADR-0001).
+- **Slow drift counting** *(fixed 2026-07 for the reproducible cases)*. The
+  raven rows: every measurement (ACF, k-means labels, Fourier, per-tile) says
+  the local vertical pitch is 6.72–6.73 px, while the truth implies an average
+  of 6.542 (1086/166). ACF and run combs are phase-blind and lock to the
+  *modal* spacing, not the count-defining *mean*. Counting with the
+  fixed-count elastic chain (`lattice.count_cells`) does **not** fix this —
+  its uniform target lattice cannot reach boundaries that accumulated drift
+  pushes beyond ~0.45·step, so the true count scores worse than the modal one
+  (evaluated and rejected). The shipped fix is the *local-phase* boundary
+  tracker (`phasetrack.py`, §5.4, ADR-0002): the synthetic drift
+  reproductions now count exactly, and their strict xfail markers are gone.
+  The raven itself cannot be re-verified — the graded benchmark is
+  unavailable (ADR-0001) — and fast-mode 2-way agreements that bypass the
+  tracked exit (`fastmode:rl+ss` on drift_nn_big) remain modal.
 - **Dither-locked images.** Within-cell dither is *real* signal below the true
   step, so reconstruction error keeps improving under `s`, and comb-minus-anti-
   comb structurally zeroes the true step when strong `s/2` texture exists.

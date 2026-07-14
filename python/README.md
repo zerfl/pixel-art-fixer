@@ -61,6 +61,7 @@ result = process(image_bytes, low_memory=True)
 | `core.py`         | orchestration: detectors, consensus stages, counting       |
 | `arbitrate.py`    | stage-2 decision policy (pure functions over evidence)     |
 | `autocorr.py`     | banded-autocorrelation detector (precision leader)         |
+| `phasetrack.py`   | local-phase boundary tracker (slow-drift counting)         |
 | `runlengths.py`   | boundary-distance comb detector (fastest)                  |
 | `selfsim.py`      | shift self-similarity detector (drift-robust)              |
 | `fusion.py`, `channels.py` | fused spectral / tile evidence for arbitration    |
