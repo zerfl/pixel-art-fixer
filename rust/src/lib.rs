@@ -4,6 +4,7 @@ pub mod core;
 pub mod fusionchan;
 pub mod gray;
 pub mod kmeans;
+pub mod lattice;
 pub mod reconsearch;
 pub mod reconstruct;
 pub mod runlengths;

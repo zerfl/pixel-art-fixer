@@ -472,19 +472,29 @@ pub fn reconstruct(
         py = bp.1;
     }
 
-    // candidate cut sets: snapped / phase lattice / phase-0 lattice
+    // candidate cut sets: snapped / phase lattice / phase-0 lattice /
+    // elastic-chain DP (first minimum wins ties, so the DP is adopted
+    // only where it measurably reduces within-cell variance)
     let flat_x = vec![0f64; prof_x.len()];
     let flat_y = vec![0f64; prof_y.len()];
-    let cand_x = [
+    let mut cand_x = vec![
         snapped_cuts(&prof_x, step_x, px, w, cols),
         snapped_cuts(&flat_x, step_x, px, w, cols),
         snapped_cuts(&flat_x, step_x, 0.0, w, cols),
     ];
-    let cand_y = [
+    let mut cand_y = vec![
         snapped_cuts(&prof_y, step_y, py, h, rows),
         snapped_cuts(&flat_y, step_y, py, h, rows),
         snapped_cuts(&flat_y, step_y, 0.0, h, rows),
     ];
+    if let Some(dp) = crate::lattice::solve_axis(&prof_x, step_x, px, w, cols) {
+        cand_x.push(dp);
+    }
+    if let Some(dp) = crate::lattice::solve_axis(&prof_y, step_y, py, h, rows) {
+        cand_y.push(dp);
+    }
+    let cand_x = cand_x;
+    let cand_y = cand_y;
     let mut xs = &cand_x[0];
     {
         let mut best = f64::INFINITY;
