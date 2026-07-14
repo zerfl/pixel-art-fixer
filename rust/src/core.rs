@@ -5,6 +5,7 @@
 
 use crate::autocorr;
 use crate::fusionchan;
+use crate::phasetrack;
 use crate::reconsearch;
 use crate::runlengths;
 use crate::selfsim;
@@ -36,10 +37,13 @@ fn size_close(a: &Prop, b: &Prop) -> bool {
 /// mode="fast": ac + rl with calibrated early exit; selfsim only on
 /// disagreement; first agreeing pair wins, else autocorr flagged lowconf.
 pub fn detect_fast(rgba: &[u8], w: usize, h: usize) -> CoreResult {
-    let (ac, rl) = rayon::join(
-        || autocorr::detect(rgba, w, h),
+    // prepare + detect_pre is what autocorr::detect does internally; the
+    // split keeps the feature maps alive for the early-exit tracker
+    let (pre, rl) = rayon::join(
+        || autocorr::prepare(rgba, w, h),
         || runlengths::detect(rgba, w, h),
     );
+    let ac = autocorr::detect_pre(&pre, w, h);
     let p_ac = Prop {
         step_x: ac.step_x,
         step_y: ac.step_y,
@@ -56,14 +60,32 @@ pub fn detect_fast(rgba: &[u8], w: usize, h: usize) -> CoreResult {
     // calibrated early exit: rl comb peak S >= 0.30 was always correct on
     // the benchmark; with ac agreeing on size, selfsim adds nothing
     if size_close(&p_ac, &p_rl) && rl.score_x.min(rl.score_y) >= 0.30 {
-        let cols = ((p_ac.cols + p_rl.cols) as f64 / 2.0).round_ties_even() as i64;
-        let rows = ((p_ac.rows + p_rl.rows) as f64 / 2.0).round_ties_even() as i64;
+        let mut cols = ((p_ac.cols + p_rl.cols) as f64 / 2.0).round_ties_even() as i64;
+        let mut rows = ((p_ac.rows + p_rl.rows) as f64 / 2.0).round_ties_even() as i64;
+        // ac and rl are phase-blind: under slow drift they agree on the
+        // modal count while truth follows the mean. The tracker declines
+        // (None) on non-drift images, keeping them byte-identical.
+        let (tx, ty) = rayon::join(
+            || phasetrack::track_count(&pre.maps_x, w, w as f64 / cols as f64),
+            || phasetrack::track_count(&pre.maps_y, h, h as f64 / rows as f64),
+        );
+        if let Some(t) = tx {
+            cols = t.round_ties_even() as i64;
+        }
+        if let Some(t) = ty {
+            rows = t.round_ties_even() as i64;
+        }
+        let consensus = if tx.is_some() || ty.is_some() {
+            "fast:ac+rl(S)+track"
+        } else {
+            "fast:ac+rl(S)"
+        };
         return CoreResult {
             step_x: w as f64 / cols as f64,
             step_y: h as f64 / rows as f64,
             cols,
             rows,
-            consensus: "fast:ac+rl(S)".into(),
+            consensus: consensus.into(),
             path: "fast".into(),
             voters: vec!["ac".into(), "rl".into()],
         };
@@ -169,14 +191,32 @@ pub fn detect_full(rgba: &[u8], w: usize, h: usize) -> CoreResult {
         rows: rl.rows,
     };
     if size_close(&p_ac, &p_rl) && rl.score_x.min(rl.score_y) >= 0.30 {
-        let cols = ((p_ac.cols + p_rl.cols) as f64 / 2.0).round_ties_even() as i64;
-        let rows = ((p_ac.rows + p_rl.rows) as f64 / 2.0).round_ties_even() as i64;
+        let mut cols = ((p_ac.cols + p_rl.cols) as f64 / 2.0).round_ties_even() as i64;
+        let mut rows = ((p_ac.rows + p_rl.rows) as f64 / 2.0).round_ties_even() as i64;
+        // ac and rl are phase-blind: under slow drift they agree on the
+        // modal count while truth follows the mean. The tracker declines
+        // (None) on non-drift images, keeping them byte-identical.
+        let (tx, ty) = rayon::join(
+            || phasetrack::track_count(&pre.maps_x, w, w as f64 / cols as f64),
+            || phasetrack::track_count(&pre.maps_y, h, h as f64 / rows as f64),
+        );
+        if let Some(t) = tx {
+            cols = t.round_ties_even() as i64;
+        }
+        if let Some(t) = ty {
+            rows = t.round_ties_even() as i64;
+        }
+        let consensus = if tx.is_some() || ty.is_some() {
+            "fast:ac+rl(S)+track"
+        } else {
+            "fast:ac+rl(S)"
+        };
         return CoreResult {
             step_x: w as f64 / cols as f64,
             step_y: h as f64 / rows as f64,
             cols,
             rows,
-            consensus: "fast:ac+rl(S)".into(),
+            consensus: consensus.into(),
             path: "fast".into(),
             voters: vec!["ac".into(), "rl".into()],
         };
@@ -438,6 +478,14 @@ pub fn detect_full(rgba: &[u8], w: usize, h: usize) -> CoreResult {
         || autocorr::local_count(&pre.maps_x, w, sx, &mut rustfft::FftPlanner::new()),
         || autocorr::local_count(&pre.maps_y, h, sy, &mut rustfft::FftPlanner::new()),
     );
+    // local_count integrates windowed steps but is gated to >=96 cells;
+    // the tracker carries phase and needs no size gate.
+    let (tx, ty) = rayon::join(
+        || phasetrack::track_count(&pre.maps_x, w, sx),
+        || phasetrack::track_count(&pre.maps_y, h, sy),
+    );
+    let n_cols = tx.unwrap_or(n_cols);
+    let n_rows = ty.unwrap_or(n_rows);
 
     CoreResult {
         step_x: w as f64 / n_cols,

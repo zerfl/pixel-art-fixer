@@ -71,14 +71,10 @@ CASES = [
                     "(HOW_IT_WORKS #9)"),
     Case("drift_nn", 96, 72, 12,
          synth.steps_squeeze(96, 5.13, frac=0.30, factor=0.85), 5.13,
-         tol=2,
-         xfail="slow-drift counting below local_count's >=96-cell gate "
-               "(HOW_IT_WORKS #9); gated DP counting target"),
+         tol=2),
     Case("drift_bicub", 88, 64, 13,
          synth.steps_squeeze(88, 6.7, frac=0.35, factor=0.86), 6.7,
-         method="bicubic", tol=2,
-         xfail="slow-drift counting below local_count's >=96-cell gate "
-               "(HOW_IT_WORKS #9); gated DP counting target"),
+         method="bicubic", tol=2),
     Case("drift_nn_big", 128, 72, 14,
          synth.steps_squeeze(128, 5.13, frac=0.30, factor=0.85), 5.13,
          tol=1,

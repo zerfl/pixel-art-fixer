@@ -23,7 +23,7 @@ pub struct AxisEstimate {
     pub acf: Vec<f64>,
 }
 
-fn arange(start: f64, stop: f64, step: f64) -> Vec<f64> {
+pub(crate) fn arange(start: f64, stop: f64, step: f64) -> Vec<f64> {
     let n = ((stop - start) / step).ceil().max(0.0) as usize;
     (0..n).map(|i| start + i as f64 * step).collect()
 }

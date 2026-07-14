@@ -18,6 +18,7 @@ import numpy as np
 
 from . import arbitrate as arb
 from . import autocorr as A
+from . import phasetrack as pt
 from . import runlengths as m_rl
 from . import fusion as m_fu
 from . import selfsim as m_ss
@@ -75,9 +76,23 @@ def detect(rgba, mode: str = "full", low_memory: bool = False):
             a, b = props["ac"], props["rl"]
             cols = int(round((a["cols"] + b["cols"]) / 2))
             rows = int(round((a["rows"] + b["rows"]) / 2))
+            # ac and rl are phase-blind: under slow drift they agree on
+            # the modal count while truth follows the mean. The tracker
+            # declines (None) on non-drift images, keeping them
+            # byte-identical.
+            consensus = "fast:ac+rl(S)"
+            if "maps_x" in shared:
+                tx = pt.track_count(shared["maps_x"], 1, w, w / cols)
+                ty = pt.track_count(shared["maps_y"], 0, h, h / rows)
+                if tx is not None:
+                    cols = int(round(tx))
+                if ty is not None:
+                    rows = int(round(ty))
+                if tx is not None or ty is not None:
+                    consensus = "fast:ac+rl(S)+track"
             return dict(step_x=float(w / cols), step_y=float(h / rows),
                         cols=cols, rows=rows,
-                        consensus="fast:ac+rl(S)",
+                        consensus=consensus,
                         path="fast", voters=["ac", "rl"])
 
         try:
@@ -220,6 +235,14 @@ def detect(rgba, mode: str = "full", low_memory: bool = False):
 
     n_cols = A.local_count(maps_x, 1, w, sx)
     n_rows = A.local_count(maps_y, 0, h, sy)
+    # local_count integrates windowed steps but is gated to >=96 cells;
+    # the tracker carries phase and needs no size gate.
+    tx = pt.track_count(maps_x, 1, w, sx)
+    ty = pt.track_count(maps_y, 0, h, sy)
+    if tx is not None:
+        n_cols = tx
+    if ty is not None:
+        n_rows = ty
 
     return dict(step_x=float(w / n_cols), step_y=float(h / n_rows),
                 cols=int(round(n_cols)), rows=int(round(n_rows)),
