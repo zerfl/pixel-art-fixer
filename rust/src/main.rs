@@ -15,6 +15,7 @@ fn confidence(path: &str) -> &'static str {
 }
 
 /// Peak working-set size (bytes) of this process, via psapi.
+#[cfg(windows)]
 fn peak_rss() -> u64 {
     #[repr(C)]
     struct Pmc {
@@ -43,6 +44,32 @@ fn peak_rss() -> u64 {
             0
         }
     }
+}
+
+/// Peak RSS (bytes) of this process, via VmHWM in /proc/self/status.
+#[cfg(target_os = "linux")]
+fn peak_rss() -> u64 {
+    let status = match std::fs::read_to_string("/proc/self/status") {
+        Ok(s) => s,
+        Err(_) => return 0,
+    };
+    for line in status.lines() {
+        if let Some(rest) = line.strip_prefix("VmHWM:") {
+            let kb: u64 = rest
+                .trim()
+                .trim_end_matches("kB")
+                .trim()
+                .parse()
+                .unwrap_or(0);
+            return kb * 1024;
+        }
+    }
+    0
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+fn peak_rss() -> u64 {
+    0
 }
 
 fn main() {
