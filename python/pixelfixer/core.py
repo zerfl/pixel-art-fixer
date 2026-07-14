@@ -152,14 +152,7 @@ def detect(rgba, mode: str = "full", low_memory: bool = False):
         return vc, vc_z, vc_cands_
 
     def _build_recon():
-        ch = R._prep(rgba)
-        recon_ = {}
-        for axis, extent in (("x", w), ("y", h)):
-            ad = R.AxisData(ch, 0 if axis == "x" else 1)
-            s_list = R._s_grid(extent)[::3]
-            eb, er = R._coarse_curves(ad, s_list)
-            recon_[axis] = (ad, R._trend_fn(s_list, eb))
-        return recon_
+        return R.build_evidence(rgba)
 
     if low_memory:
         ev = _build_ev()
@@ -232,12 +225,7 @@ def detect(rgba, mode: str = "full", low_memory: bool = False):
     detail_cap_y = 8.0 * _acf_width(ac_y)
 
 
-    def recon_at(axis, s):
-        ad, trend = recon[axis]
-        if s < 2.0 or s > (w if axis == "x" else h) / 8.0:
-            return 0.0
-        eb1, er1 = ad.eval_s(s)
-        return R._score(eb1, er1, trend(s))
+    recon_at = recon.eval
 
     def fused_at(axis, s):
         if s < steps[0] or s > steps[-1]:

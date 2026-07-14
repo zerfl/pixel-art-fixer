@@ -99,7 +99,7 @@ def axis_profiles(rgba: np.ndarray) -> dict:
 # ------------------------------------------------------- period estimation
 
 
-class _PooledProfile:
+class PooledProfile:
     """Pre-pooled/blurred variants of a profile for jitter-tolerant combs."""
 
     POOLS = (1, 3, 5, 7)
@@ -124,7 +124,7 @@ class _PooledProfile:
         return [self.variants[p] for p in self.POOLS if p <= limit]
 
 
-def _comb_score(pp: _PooledProfile, step: float,
+def comb_score(pp: PooledProfile, step: float,
                 phase_res: float = 0.25) -> tuple[float, float]:
     """Best (score, phase) of a regular comb of spacing `step`.
 
@@ -169,7 +169,7 @@ def _comb_score(pp: _PooledProfile, step: float,
 
 def _lattice_refine_peaks(peaks: np.ndarray, h: np.ndarray, s0: float,
                           n_iters: int = 4) -> float:
-    """Lattice LSQ fit (see _lattice_refine) on a raw peak list."""
+    """Lattice LSQ fit (see lattice_refine) on a raw peak list."""
     if len(peaks) < 4:
         return s0
     s = float(s0)
@@ -191,7 +191,7 @@ def _lattice_refine_peaks(peaks: np.ndarray, h: np.ndarray, s0: float,
     return s
 
 
-def _lattice_refine(profile: np.ndarray, s0: float, n_iters: int = 4) -> float:
+def lattice_refine(profile: np.ndarray, s0: float, n_iters: int = 4) -> float:
     """Sub-pixel period refinement by lattice fitting.
 
     Comb scores are razor-thin in step-space (a 0.02 px error accumulates to
@@ -228,7 +228,7 @@ def _lattice_refine(profile: np.ndarray, s0: float, n_iters: int = 4) -> float:
     return s
 
 
-def _rayleigh_score(profile: np.ndarray, step: float) -> tuple[float, float]:
+def rayleigh_score(profile: np.ndarray, step: float) -> tuple[float, float]:
     """Phase-coherence score of profile peaks against a lattice of `step`.
 
     A Rayleigh-style test: project every peak onto the unit circle at angle
@@ -265,19 +265,19 @@ def _rayleigh_score(profile: np.ndarray, step: float) -> tuple[float, float]:
     return float(z), float(phase)
 
 
-def _refine_step(pp: _PooledProfile, profile: np.ndarray,
+def _refine_step(pp: PooledProfile, profile: np.ndarray,
                  step: float) -> tuple[float, float, float]:
     """Refine a candidate step and rescore it -> (step, score, phase).
 
     Tries the raw seed and its lattice-fitted refinement; scores each by the
     better of comb z (regular grids) and Rayleigh coherence (wobbly grids)."""
     candidates = {round(step, 4)}
-    refined = _lattice_refine(profile, step)
+    refined = lattice_refine(profile, step)
     candidates.add(round(refined, 4))
     best = (step, -1e18, 0.0)
     for s in candidates:
-        score, phase = _comb_score(pp, s)
-        rz, rphase = _rayleigh_score(profile, s)
+        score, phase = comb_score(pp, s)
+        rz, rphase = rayleigh_score(profile, s)
         if rz > score:
             score, phase = rz, rphase
         if score > best[1]:
@@ -319,7 +319,7 @@ def estimate_period(profile: np.ndarray, min_step: float = 2.0,
     if max_step is None:
         max_step = min(max(4.0, n / 8.0), 64.0)
 
-    pp = _PooledProfile(profile)
+    pp = PooledProfile(profile)
 
     steps_list = []
     s = min_step
@@ -328,7 +328,7 @@ def estimate_period(profile: np.ndarray, min_step: float = 2.0,
         s += 0.5 if s < 16 else 1.0
     if not steps_list:
         return None, 0.0, 0.0
-    scores = np.array([_comb_score(pp, s)[0] for s in steps_list])
+    scores = np.array([comb_score(pp, s)[0] for s in steps_list])
     steps = np.array(steps_list)
     order = np.argsort(-scores)
 
@@ -419,7 +419,7 @@ def is_jpeg_lattice(step: float, phase: float) -> bool:
 
 
 
-def _jpeg_lattice_strength(profile: np.ndarray) -> float:
+def jpeg_lattice_strength(profile: np.ndarray) -> float:
     """Differential z-score of the phase-0 8px lattice (jpeg block edges).
 
     A real 4px art grid puts energy on 8k AND 8k+4; jpeg blocks only on 8k.
@@ -439,7 +439,7 @@ def _jpeg_lattice_strength(profile: np.ndarray) -> float:
     return float(z_on - max(z_off, 0.0))
 
 
-def _notch_jpeg(profile: np.ndarray, width: float = 1.0) -> np.ndarray:
+def notch_jpeg(profile: np.ndarray, width: float = 1.0) -> np.ndarray:
     """Remove the 8px block lattice: values within `width` of a multiple of 8
     are replaced by interpolation from unaffected neighbours."""
     n = len(profile) - 1
@@ -456,7 +456,7 @@ def _notch_jpeg(profile: np.ndarray, width: float = 1.0) -> np.ndarray:
 
 
 
-def _grad_maps(rgba, quantized):
+def grad_maps(rgba, quantized):
     """2D gradient/curvature magnitude maps used for tile evidence.
 
     dqx: (H, W-1) first-diff magnitude of the quantized image along x
@@ -471,7 +471,7 @@ def _grad_maps(rgba, quantized):
     }
 
 
-def _tile_peaks(dmap, axis, offset=1, max_tiles=360):
+def tile_peaks(dmap, axis, offset=1, max_tiles=360):
     """Peak lists for 2D tiles of a gradient map.
 
     axis=0: peaks along x within each tile (dmap rows summed).
@@ -506,7 +506,7 @@ def _tile_peaks(dmap, axis, offset=1, max_tiles=360):
     return tiles
 
 
-def _tiles_ray_z(tiles, step):
+def tiles_ray_z(tiles, step):
     """Stouffer-combined per-tile Rayleigh coherence at `step`.
 
     Every tile gets its own phase; only tiles with enough peaks vote."""
@@ -558,7 +558,7 @@ def _tile_spacing_modes(tiles, min_step, max_step, top=3):
 
 
 
-def _axis_spectrum(dmaps, axis, row_group=4, max_win=1024):
+def axis_spectrum(dmaps, axis, row_group=4, max_win=1024):
     """Welch-averaged power spectrum of gradient scanline groups.
 
     Magnitude spectra are phase-free, so mushy, warped, per-sprite-shifted
@@ -592,7 +592,7 @@ def _axis_spectrum(dmaps, axis, row_group=4, max_win=1024):
     return freqs, specs / count
 
 
-def _spectral_background(power):
+def spectral_background(power):
     """Smooth local background of a power spectrum (median filter)."""
     from scipy.ndimage import median_filter
     k = max(5, len(power) // 24)
@@ -601,7 +601,7 @@ def _spectral_background(power):
     return median_filter(power, size=k, mode="nearest")
 
 
-def _spectral_z(freqs, power, bg, step):
+def spectral_z(freqs, power, bg, step):
     """Prominence (z-like) of the spectral peak at frequency 1/step."""
     if step < 2.0 or len(freqs) < 8:
         return 0.0
@@ -657,7 +657,7 @@ def _spectral_candidates(freqs, power, bg, min_step, max_step, top=4):
             sm = s * m
             if sm > max_step:
                 break
-            if _spectral_z(freqs, power, bg, sm) > 3.0:
+            if spectral_z(freqs, power, bg, sm) > 3.0:
                 extra.append(float(sm))
     return cands + extra
 
@@ -679,13 +679,13 @@ class _AxisEvidence:
         self.extra_candidates = extra_candidates or []
         from scipy.signal import find_peaks
         self.profile = profile
-        self.pp_global = _PooledProfile(profile)
+        self.pp_global = PooledProfile(profile)
         self.bands = bands if bands is not None else np.empty((0, 1))
-        self.pps = [_PooledProfile(b) for b in self.bands]
+        self.pps = [PooledProfile(b) for b in self.bands]
         self.tiles = tiles or []
         if spectrum is not None:
             self.freqs, self.power = spectrum
-            self.bg = _spectral_background(self.power)
+            self.bg = spectral_background(self.power)
         else:
             self.freqs = self.power = self.bg = None
         # cached peak lists for the cheap fractional sweep
@@ -698,16 +698,16 @@ class _AxisEvidence:
 
     def score(self, step: float) -> tuple[float, float]:
         """(score, phase) for a candidate step."""
-        gz, gp = _comb_score(self.pp_global, step)
-        grz, grp = _rayleigh_score(self.profile, step)
+        gz, gp = comb_score(self.pp_global, step)
+        grz, grp = rayleigh_score(self.profile, step)
         if grz > gz:
             gz, gp = grz, grp
 
         if len(self.pps) >= 2:
             zs, phs = [], []
             for pp, prof in zip(self.pps, self.bands):
-                cz, cp = _comb_score(pp, step)
-                rz, rp = _rayleigh_score(prof, step)
+                cz, cp = comb_score(pp, step)
+                rz, rp = rayleigh_score(prof, step)
                 if rz > cz:
                     cz, cp = rz, rp
                 zs.append(cz)
@@ -715,11 +715,11 @@ class _AxisEvidence:
             zb = float(np.sum(zs) / np.sqrt(len(zs)))
             if zb > gz:
                 gz, gp = zb, float(phs[int(np.argmax(zs))])
-        tz = _tiles_ray_z(self.tiles, step)
+        tz = tiles_ray_z(self.tiles, step)
         if tz > gz:
             gz = tz  # tile phases are local; keep the best global phase
         if self.freqs is not None:
-            sz = _spectral_z(self.freqs, self.power, self.bg, step)
+            sz = spectral_z(self.freqs, self.power, self.bg, step)
             if sz > gz:
                 gz = sz
         if self.extra_z is not None:
@@ -760,7 +760,7 @@ class _AxisEvidence:
             zs.append(np.sqrt(2.0 * n_eff) * R * occ)
         band_z = (float(np.sum(zs[1:]) / np.sqrt(len(zs) - 1))
                   if len(zs) > 2 else (float(zs[0]) if zs else 0.0))
-        tile_z = _tiles_ray_z(self.tiles, step)
+        tile_z = tiles_ray_z(self.tiles, step)
         return max(band_z, tile_z)
 
     def sweep_candidates(self, min_step: float, max_step: float,
@@ -795,9 +795,9 @@ class _AxisEvidence:
         Tiles matter most: on sprite sheets and warped art only the local
         phase is coherent, so per-tile fits (median-combined) recover the
         fractional step when the global fit cannot move at all."""
-        fits = [_lattice_refine(self.profile, step)]
+        fits = [lattice_refine(self.profile, step)]
         for b in self.bands:
-            fits.append(_lattice_refine(b, step))
+            fits.append(lattice_refine(b, step))
         tile_fits = []
         for p, h, _ in self.tiles:
             if len(p) >= 6:
@@ -876,8 +876,8 @@ def estimate_period_ev(ev: _AxisEvidence, min_step: float = 2.0,
     gated = []
     for s, sc, ph in refined:
         if s < 4.0:
-            gz, _ = _comb_score(ev.pp_global, s)
-            tz = _tiles_ray_z(ev.tiles, s)
+            gz, _ = comb_score(ev.pp_global, s)
+            tz = tiles_ray_z(ev.tiles, s)
             if gz < 1.8 and tz < 3.0:
                 continue
         gated.append((s, sc, ph))
@@ -897,7 +897,7 @@ def estimate_period_ev(ev: _AxisEvidence, min_step: float = 2.0,
     if step < top[0] - 0.6:
         ratio = top[0] / step
         if abs(ratio - round(ratio)) < 0.15 and round(ratio) >= 2:
-            occ = _exclusive_slot_occupancy(ev.profile, step, phase, top[0])
+            occ = exclusive_slot_occupancy(ev.profile, step, phase, top[0])
             if occ < 0.30:
                 step, score, phase = top
 
@@ -909,12 +909,12 @@ def estimate_period_ev(ev: _AxisEvidence, min_step: float = 2.0,
             if sub < min_step:
                 continue
             s_sub, sc_sub, ph_sub = _evidence_refine_step(ev, sub)
-            if (s_sub < 4.0 and _comb_score(ev.pp_global, s_sub)[0] < 1.8
-                    and _tiles_ray_z(ev.tiles, s_sub) < 3.0):
+            if (s_sub < 4.0 and comb_score(ev.pp_global, s_sub)[0] < 1.8
+                    and tiles_ray_z(ev.tiles, s_sub) < 3.0):
                 continue
             if (sc_sub >= max(harmonic_tol * score, 3.0)
                     and abs(s_sub * div - step) < 0.6 * div
-                    and _exclusive_slot_occupancy(ev.profile, s_sub,
+                    and exclusive_slot_occupancy(ev.profile, s_sub,
                                                   ph_sub, step) >= 0.30):
                 step, score, phase = s_sub, sc_sub, ph_sub
                 improved = True
@@ -948,7 +948,7 @@ def estimate_axis_ev(ev1: _AxisEvidence, ev2: _AxisEvidence,
 
 
 
-def _exclusive_slot_occupancy(profile: np.ndarray, s_small: float,
+def exclusive_slot_occupancy(profile: np.ndarray, s_small: float,
                               phase_small: float, s_big: float) -> float:
     """Occupancy of s_small's lattice slots that do NOT coincide with the
     s_big lattice. Near zero when s_small is a spurious subdivision."""
@@ -1179,11 +1179,11 @@ def fit_grid(rgba: np.ndarray,
         # jpeg contamination: if the phase-0 8px block lattice is present,
         # notch it out of every profile before any scoring (a true 4/8 px art
         # grid survives via the lattice slots jpeg doesn't own)
-        jpeg_z = max(_jpeg_lattice_strength(prof["e1x"]),
-                     _jpeg_lattice_strength(prof["e1y"]))
+        jpeg_z = max(jpeg_lattice_strength(prof["e1x"]),
+                     jpeg_lattice_strength(prof["e1y"]))
         if jpeg_z > 5.0:
             for key in prof:
-                prof[key] = _notch_jpeg(prof[key])
+                prof[key] = notch_jpeg(prof[key])
 
         # multi-band evidence: warped images stay phase-coherent within a
         # band even when global coherence is gone
@@ -1197,7 +1197,7 @@ def fit_grid(rgba: np.ndarray,
             for bands in (bx1, bx2, by1, by2):
                 if bands is not None:
                     for i in range(bands.shape[0]):
-                        bands[i] = _notch_jpeg(bands[i])
+                        bands[i] = notch_jpeg(bands[i])
 
         # square-packer channel: within-cell variance contrast (see
         # varcontrast.py) - carries mushy/lumpy art where edges fail
@@ -1206,16 +1206,16 @@ def fit_grid(rgba: np.ndarray,
         vc_z, vc_cands = vc.z_channel()
         vc_steps = [s for s, _z in vc_cands]
 
-        gm = _grad_maps(rgba, quantized)
-        tiles_x1 = _tile_peaks(gm["dqx"], axis=0)
-        tiles_x2 = _tile_peaks(gm["cox"], axis=0)
-        tiles_y1 = _tile_peaks(gm["dqy"], axis=1)
-        tiles_y2 = _tile_peaks(gm["coy"], axis=1)
+        gm = grad_maps(rgba, quantized)
+        tiles_x1 = tile_peaks(gm["dqx"], axis=0)
+        tiles_x2 = tile_peaks(gm["cox"], axis=0)
+        tiles_y1 = tile_peaks(gm["dqy"], axis=1)
+        tiles_y2 = tile_peaks(gm["coy"], axis=1)
 
-        spec_x1 = _axis_spectrum([gm["dqx"]], axis=0)
-        spec_x2 = _axis_spectrum([gm["cox"]], axis=0)
-        spec_y1 = _axis_spectrum([gm["dqy"]], axis=1)
-        spec_y2 = _axis_spectrum([gm["coy"]], axis=1)
+        spec_x1 = axis_spectrum([gm["dqx"]], axis=0)
+        spec_x2 = axis_spectrum([gm["cox"]], axis=0)
+        spec_y1 = axis_spectrum([gm["dqy"]], axis=1)
+        spec_y2 = axis_spectrum([gm["coy"]], axis=1)
 
         # vc feeds candidates only: its square assumption must not poison
         # per-axis scoring of genuinely non-square grids

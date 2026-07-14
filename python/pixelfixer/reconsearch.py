@@ -289,6 +289,35 @@ def _score(eb, er, trend_e):
     return max(er - eb, 0.0) * max(1.0 - eb / trend_e, 0.0)
 
 
+class Evidence:
+    """Distillability evidence for both axes, ready to score candidates.
+
+    Owns the quantize/prep, the per-axis energy tables, and the coarse
+    trend baselines; eval(axis, s) is everything arbitration needs."""
+
+    def __init__(self, rgba):
+        h, w = rgba.shape[:2]
+        ch = _prep(rgba)
+        self._axes = {}
+        for axis, extent in (("x", w), ("y", h)):
+            ad = AxisData(ch, 0 if axis == "x" else 1)
+            s_list = _s_grid(extent)[::3]
+            eb, _er = _coarse_curves(ad, s_list)
+            self._axes[axis] = (ad, _trend_fn(s_list, eb), extent)
+
+    def eval(self, axis, s):
+        """Distillability of step s on an axis; 0.0 out of range."""
+        ad, trend, extent = self._axes[axis]
+        if s < 2.0 or s > extent / 8.0:
+            return 0.0
+        eb, er = ad.eval_s(s)
+        return _score(eb, er, trend(s))
+
+
+def build_evidence(rgba) -> "Evidence":
+    return Evidence(rgba)
+
+
 def _peaks(s_list, score, k=6):
     cand = []
     n = len(s_list)

@@ -24,10 +24,10 @@ import numpy as np
 
 from .channels import (                                   # noqa: E402
     axis_profiles, band_profiles,
-    _PooledProfile, _comb_score, _rayleigh_score, _lattice_refine,
-    _grad_maps, _tile_peaks, _tiles_ray_z,
-    _axis_spectrum, _spectral_background, _spectral_z,
-    _jpeg_lattice_strength, _notch_jpeg)
+    PooledProfile, comb_score, rayleigh_score, lattice_refine,
+    grad_maps, tile_peaks, tiles_ray_z,
+    axis_spectrum, spectral_background, spectral_z,
+    jpeg_lattice_strength, notch_jpeg)
 from .quantize import kmeans_quantize                 # noqa: E402
 from .varcontrast import CellVarContrast              # noqa: E402
 
@@ -67,11 +67,11 @@ def build_evidence(rgba: np.ndarray, lean: bool = False) -> dict:
     prof = {"e1x": prof_q["e1x"], "e1y": prof_q["e1y"],
             "e2x": prof_o["e2x"], "e2y": prof_o["e2y"]}
 
-    jpeg_z = max(_jpeg_lattice_strength(prof["e1x"]),
-                 _jpeg_lattice_strength(prof["e1y"]))
+    jpeg_z = max(jpeg_lattice_strength(prof["e1x"]),
+                 jpeg_lattice_strength(prof["e1y"]))
     if jpeg_z > 5.0:
         for key in prof:
-            prof[key] = _notch_jpeg(prof[key])
+            prof[key] = notch_jpeg(prof[key])
 
     n_bands_y = 0 if lean else (4 if h >= 200 else (2 if h >= 96 else 0))
     n_bands_x = 0 if lean else (4 if w >= 200 else (2 if w >= 96 else 0))
@@ -83,13 +83,13 @@ def build_evidence(rgba: np.ndarray, lean: bool = False) -> dict:
         for bands in (bx1, bx2, by1, by2):
             if bands is not None:
                 for i in range(bands.shape[0]):
-                    bands[i] = _notch_jpeg(bands[i])
+                    bands[i] = notch_jpeg(bands[i])
 
-    gm = _grad_maps(rgba, quantized)
+    gm = grad_maps(rgba, quantized)
 
     def spec(dmap, axis):
-        freqs, power = _axis_spectrum([dmap], axis=axis)
-        return freqs, power, _spectral_background(power)
+        freqs, power = axis_spectrum([dmap], axis=axis)
+        return freqs, power, spectral_background(power)
 
     if lean:
         vc = None
@@ -101,11 +101,11 @@ def build_evidence(rgba: np.ndarray, lean: bool = False) -> dict:
     def axis_pack(e1, e2, b1, b2, t1, t2, s1, s2, extent):
         return {
             "e1": e1, "e2": e2,
-            "pp1": None if lean else _PooledProfile(e1),
-            "pp2": None if lean else _PooledProfile(e2),
+            "pp1": None if lean else PooledProfile(e1),
+            "pp2": None if lean else PooledProfile(e2),
             "bands1": b1, "bands2": b2,
-            "bpp1": [_PooledProfile(b) for b in b1] if b1 is not None else [],
-            "bpp2": [_PooledProfile(b) for b in b2] if b2 is not None else [],
+            "bpp1": [PooledProfile(b) for b in b1] if b1 is not None else [],
+            "bpp2": [PooledProfile(b) for b in b2] if b2 is not None else [],
             "tiles1": t1, "tiles2": t2,
             "spec1": s1, "spec2": s2,
             "extent": extent,
@@ -115,12 +115,12 @@ def build_evidence(rgba: np.ndarray, lean: bool = False) -> dict:
         "w": w, "h": h, "jpeg_z": float(jpeg_z),
         "vc": vc, "vc_z_of": vc_z_of, "vc_cands": vc_cands,
         "x": axis_pack(prof["e1x"], prof["e2x"], bx1, bx2,
-                       _tile_peaks(gm["dqx"], axis=0),
-                       _tile_peaks(gm["cox"], axis=0),
+                       tile_peaks(gm["dqx"], axis=0),
+                       tile_peaks(gm["cox"], axis=0),
                        spec(gm["dqx"], 0), spec(gm["cox"], 0), w),
         "y": axis_pack(prof["e1y"], prof["e2y"], by1, by2,
-                       _tile_peaks(gm["dqy"], axis=1),
-                       _tile_peaks(gm["coy"], axis=1),
+                       tile_peaks(gm["dqy"], axis=1),
+                       tile_peaks(gm["coy"], axis=1),
                        spec(gm["dqy"], 1), spec(gm["coy"], 1), h),
     }
     return ev
@@ -132,8 +132,8 @@ def _band_stouffer(bpps, bands, step):
         return 0.0
     zs = []
     for pp, prof in zip(bpps, bands):
-        cz = _comb_score(pp, step)[0]
-        rz = _rayleigh_score(prof, step)[0]
+        cz = comb_score(pp, step)[0]
+        rz = rayleigh_score(prof, step)[0]
         zs.append(max(cz, rz))
     return float(np.sum(zs) / np.sqrt(len(zs)))
 
@@ -141,16 +141,16 @@ def _band_stouffer(bpps, bands, step):
 def channel_scores(ev: dict, axis: str, step: float, only=None) -> dict:
     ax = ev[axis]
     fns = {
-        "comb_e1": lambda: _comb_score(ax["pp1"], step)[0],
-        "comb_e2": lambda: _comb_score(ax["pp2"], step)[0],
-        "ray_e1": lambda: _rayleigh_score(ax["e1"], step)[0],
-        "ray_e2": lambda: _rayleigh_score(ax["e2"], step)[0],
+        "comb_e1": lambda: comb_score(ax["pp1"], step)[0],
+        "comb_e2": lambda: comb_score(ax["pp2"], step)[0],
+        "ray_e1": lambda: rayleigh_score(ax["e1"], step)[0],
+        "ray_e2": lambda: rayleigh_score(ax["e2"], step)[0],
         "band_e1": lambda: _band_stouffer(ax["bpp1"], ax["bands1"], step),
         "band_e2": lambda: _band_stouffer(ax["bpp2"], ax["bands2"], step),
-        "tile_e1": lambda: _tiles_ray_z(ax["tiles1"], step),
-        "tile_e2": lambda: _tiles_ray_z(ax["tiles2"], step),
-        "spec_e1": lambda: _spectral_z(*ax["spec1"], step),
-        "spec_e2": lambda: _spectral_z(*ax["spec2"], step),
+        "tile_e1": lambda: tiles_ray_z(ax["tiles1"], step),
+        "tile_e2": lambda: tiles_ray_z(ax["tiles2"], step),
+        "spec_e1": lambda: spectral_z(*ax["spec1"], step),
+        "spec_e2": lambda: spectral_z(*ax["spec2"], step),
         "vc": lambda: ev["vc_z_of"](step),
     }
     return {c: float(fn()) for c, fn in fns.items()
@@ -227,7 +227,7 @@ def _axis_detect(ev, axis, steps, mat):
 
     Returns dict(step, score, steps, curve, rescore) - rescore is reused by
     the cross-axis reconciliation."""
-    from .channels import _exclusive_slot_occupancy
+    from .channels import exclusive_slot_occupancy
     ax = ev[axis]
     extent = ax["extent"]
     curve = fused_curve(mat)
@@ -270,7 +270,7 @@ def _axis_detect(ev, axis, steps, mat):
         for prof in (ax["e1"], ax["e2"]):
             s = float(s0)
             for _ in range(3):
-                s2 = float(_lattice_refine(prof, s))
+                s2 = float(lattice_refine(prof, s))
                 if abs(s2 - s) < 5e-4:
                     break
                 s = s2
@@ -291,8 +291,8 @@ def _axis_detect(ev, axis, steps, mat):
 
     def excl_occ(s_small, s_big):
         """Occupancy of s_small's lattice slots not shared with s_big."""
-        ph = _rayleigh_score(ax["e1"], s_small)[1]
-        return _exclusive_slot_occupancy(ax["e1"], s_small, ph, s_big)
+        ph = rayleigh_score(ax["e1"], s_small)[1]
+        return exclusive_slot_occupancy(ax["e1"], s_small, ph, s_big)
 
     peaks = _local_maxima(steps, curve)
     if not peaks:
