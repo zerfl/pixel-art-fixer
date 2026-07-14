@@ -62,13 +62,19 @@ def build_features(rgba):
     alpha = rgba[..., 3].astype(np.float32) / 255.0
     y = _luma(rgb)
     yb = cv2.GaussianBlur(y, (0, 0), 1.0)
-    feats = {
-        "grad0": (_gradmag(y)[..., None], False),
-        "gradb": (_gradmag(yb)[..., None], False),
-        "lapb": (np.abs(cv2.Laplacian(yb, cv2.CV_32F))[..., None], False),
-        "quant": (_quant_labels(rgba)[..., None].astype(np.float32), True),
+    builders = {
+        "grad0": lambda: (_gradmag(y)[..., None], False),
+        "gradb": lambda: (_gradmag(yb)[..., None], False),
+        "lapb": lambda: (np.abs(cv2.Laplacian(yb, cv2.CV_32F))[..., None],
+                         False),
+        "quant": lambda: (_quant_labels(rgba)[..., None].astype(np.float32),
+                          True),
     }
-    return feats, alpha, feats["grad0"][0][..., 0]
+    # zero-weight features are skipped downstream anyway; don't pay to
+    # build them (quant's PIL quantize is real cost). Re-enable by weight.
+    feats = {name: make() for name, make in builders.items()
+             if FEAT_WEIGHTS.get(name, 0.0) > 0.0}
+    return feats, alpha
 
 
 # ------------------------------------------------------------ tiled d(t)
@@ -228,21 +234,6 @@ def _refine_step(R, s0, kdecay=0.85):
 
 # ---------------------------------------------------------------- phase
 
-def _phase(grad, step, axis):
-    prof = grad.sum(axis=0) if axis == 1 else grad.sum(axis=1)
-    n = len(prof)
-    xs = np.arange(n, dtype=np.float64)
-    best, bphi = -1.0, 0.0
-    for phi in np.arange(0.0, step, 0.1):
-        qs = np.arange(phi, n - 1, step)
-        if len(qs) < 2:
-            continue
-        v = float(np.interp(qs, xs, prof).mean())
-        if v > best:
-            best, bphi = v, phi
-    return bphi
-
-
 # ---------------------------------------------------------------- detect
 
 # quant ablated to 0: identical accuracy on the bench, ~10% faster without
@@ -388,15 +379,12 @@ def _detect_axis(feats, wt, axis, size):
 
 def detect(rgba):
     h, w = rgba.shape[:2]
-    feats, alpha, grad = build_features(rgba)
+    feats, alpha = build_features(rgba)
     wt = np.maximum(alpha, 0.05).astype(np.float32)
     sx, cand_x, confx = _detect_axis(feats, wt, 1, w)
     sy, cand_y, confy = _detect_axis(feats, wt, 0, h)
     cols = max(1, int(round(w / sx)))
     rows = max(1, int(round(h / sy)))
-    px = _phase(grad, sx, 1)
-    py = _phase(grad, sy, 0)
     cands = sorted(cand_x + cand_y, key=lambda c: -c[1])
     return dict(step_x=float(sx), step_y=float(sy), cols=cols, rows=rows,
-                phase_x=float(px), phase_y=float(py),
                 conf=float(min(confx, confy)), candidates=cands)

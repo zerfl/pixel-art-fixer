@@ -330,48 +330,6 @@ def local_count(maps, axis, extent, s0):
 
 
 # ---------------------------------------------------------------- detect
-def phase_count(maps, axis, extent, step):
-    """Cell count by unwrapped-phase span.
-
-    A phase-demodulation route to the output size, done classically: demodulate the
-    boundary-energy profile at the detected frequency (Gabor window a few
-    cells wide) to get a local phase theta(x) and coherence |C(x)|; unwrap
-    with increment-relative branch selection (low-coherence noise then
-    averages to the NOMINAL advance - the right fallback); the total span
-    over [0, extent] divided by 2pi is the exact cell count even when the
-    grid drifts. Returns (count, coherence)."""
-    # phase must come from ONE alignment: the |d2| map peaks at cell
-    # centres and the |d1| map at cell boundaries (half a period apart);
-    # mixing them cancels the very phase we are tracking. Use the last map
-    # (quantized first-difference, cut-aligned).
-    dmap = maps[-1][0]
-    prof = dmap.sum(axis=0) if axis == 1 else dmap.sum(axis=1)
-    prof = prof.astype(np.float64)
-    n = len(prof)
-    if n < 8 or step < 1.5:
-        return None, 0.0
-    prof = prof - prof.mean()
-
-    # gabor demodulation at frequency 1/step
-    sigma = 2.5 * step
-    half = int(min(max(3 * sigma, step * 2), n // 2))
-    t = np.arange(-half, half + 1)
-    win = np.exp(-0.5 * (t / sigma) ** 2)
-    kern = win * np.exp(-2j * np.pi * t / step)
-    C = np.convolve(prof, kern[::-1], mode="same")
-
-    theta = np.angle(C)
-    mag = np.abs(C)
-    coherence = float((mag / (mag.max() + 1e-12)).mean())
-
-    inc = 2.0 * np.pi / step
-    d = np.diff(theta) - inc
-    d = (d + np.pi) % (2.0 * np.pi) - np.pi
-    span = float(np.sum(d + inc)) + inc  # + half-sample extension both ends
-    count = span / (2.0 * np.pi)
-    return count, coherence
-
-
 def detect(rgba, pre=None):
     """pre: optional dict(maps_x, maps_y, est_x, est_y) with est_* =
     (step, candidates, acf) from axis_estimate - avoids recomputing the

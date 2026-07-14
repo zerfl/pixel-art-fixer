@@ -89,88 +89,6 @@ def _grid_cuts(length: float, step: float, phase: float) -> np.ndarray:
     return np.unique(np.clip(cuts, 0, length))
 
 
-class VarContrast:
-    """Axis-separable variance-contrast scorer for one image."""
-
-    def __init__(self, rgba: np.ndarray):
-        self.S1x, self.S2x, self.cx = _axis_moments(rgba, axis=0)
-        self.S1y, self.S2y, self.cy = _axis_moments(rgba, axis=1)
-        self.W = self.S2x.shape[0] - 1
-        self.H = self.S2y.shape[0] - 1
-        # total variance per axis for normalisation
-        self.total_x = self._var_x(np.array([0.0, float(self.W)]))
-        self.total_y = self._var_y(np.array([0.0, float(self.H)]))
-
-    def _var_x(self, cuts):
-        return _strip_variance(self.S1x, self.S2x, self.cx, cuts)
-
-    def _var_y(self, cuts):
-        return _strip_variance(self.S1y, self.S2y, self.cy, cuts)
-
-    def contrast(self, axis: int, step: float, n_phases: int = 6):
-        """(contrast, best_phase) at a candidate step for one axis."""
-        L = self.W if axis == 0 else self.H
-        total = self.total_x if axis == 0 else self.total_y
-        var_fn = self._var_x if axis == 0 else self._var_y
-        if step < 1.5 or step > L / 3 or total <= 1e-9:
-            return 0.0, 0.0
-        phases = np.arange(n_phases) * (step / n_phases)
-        vs = np.array([var_fn(_grid_cuts(L, step, p)) for p in phases])
-        best = int(np.argmin(vs))
-        return float((vs.max() - vs.min()) / total), float(phases[best])
-
-    def curve(self, axis: int, steps: np.ndarray, n_phases: int = 6):
-        return np.array([self.contrast(axis, s, n_phases)[0] for s in steps])
-
-    def refine(self, axis: int, step: float, span: float = 0.6,
-               n_phases: int = 8) -> tuple[float, float, float]:
-        """Parabolic-ish local refinement -> (step, contrast, phase)."""
-        candidates = np.linspace(max(1.6, step - span), step + span, 13)
-        cs = self.curve(axis, candidates, n_phases)
-        i = int(np.argmax(cs))
-        # second, finer pass
-        lo = candidates[max(0, i - 1)]
-        hi = candidates[min(len(candidates) - 1, i + 1)]
-        fine = np.linspace(lo, hi, 9)
-        cf = self.curve(axis, fine, n_phases)
-        j = int(np.argmax(cf))
-        c, ph = self.contrast(axis, float(fine[j]), n_phases=12)
-        return float(fine[j]), c, ph
-
-    def candidates(self, axis: int, min_step: float = 2.0,
-                   max_step: float = None, top: int = 5) -> list[tuple[float, float, float]]:
-        """Scan the contrast curve, return refined (step, contrast, phase)
-        for its local maxima."""
-        L = self.W if axis == 0 else self.H
-        if max_step is None:
-            max_step = min(max(4.0, L / 8.0), 64.0)
-        steps = []
-        s = min_step
-        while s <= max_step:
-            steps.append(s)
-            s *= 1.04
-        steps = np.array(steps)
-        cs = self.curve(axis, steps, n_phases=5)
-        # local maxima of the coarse curve
-        cand_idx = [i for i in range(len(steps))
-                    if cs[i] > 0.01
-                    and cs[i] >= (cs[i - 1] if i > 0 else -1)
-                    and cs[i] >= (cs[i + 1] if i < len(steps) - 1 else -1)]
-        cand_idx.sort(key=lambda i: -cs[i])
-        out = []
-        seen = []
-        for i in cand_idx[:top * 2]:
-            s0 = float(steps[i])
-            if any(abs(s0 - s1) / s1 < 0.08 for s1 in seen):
-                continue
-            seen.append(s0)
-            out.append(self.refine(axis, s0))
-            if len(out) >= top:
-                break
-        out.sort(key=lambda r: -r[1])
-        return out
-
-
 # ---------------------------------------------------------------- 2D cells
 
 
@@ -293,43 +211,6 @@ class CellVarContrast:
         var = s2 / area - ((s1 / area[:, None]) ** 2).sum(axis=1)
         return np.maximum(var, 0.0)
 
-    def contrast_local(self, step_x, step_y=None, n_phases: int = 3):
-        """(contrast, best_phase_x, best_phase_y) with per-tile local phase.
-
-        Phases are searched per tile; the returned best phase is the global
-        activity-weighted winner (used only as a hint downstream). Used for
-        pair arbitration among vetted candidates - per-tile phase freedom
-        overfits small steps, so this must not drive the open scan."""
-        if step_y is None:
-            step_y = step_x
-        if (step_x < 1.5 or step_y < 1.5 or step_x > self.W / 3
-                or step_y > self.H / 3 or self.total_var <= 1e-9
-                or len(self.px) == 0):
-            return 0.0, 0.0, 0.0
-        pxs = np.arange(n_phases) * (step_x / n_phases)
-        pys = np.arange(n_phases) * (step_y / n_phases)
-        nt = self.n_tiles
-        counts = np.bincount(self.tile_id, minlength=nt).astype(np.float64)
-        counts = np.maximum(counts, 1)
-        tile_best = np.full(nt, np.inf)
-        tile_worst = np.full(nt, -np.inf)
-        gbest, gph = np.inf, (0.0, 0.0)
-        for py_ in pys:
-            for px_ in pxs:
-                v = self._cells_variance(step_x, step_y, px_, py_)
-                tv = np.bincount(self.tile_id, weights=v, minlength=nt) / counts
-                np.minimum(tile_best, tv, out=tile_best)
-                np.maximum(tile_worst, tv, out=tile_worst)
-                g = float(tv.mean())
-                if g < gbest:
-                    gbest, gph = g, (px_, py_)
-        w = counts / counts.sum()
-        best = float((tile_best * w).sum())
-        worst = float((tile_worst * w).sum())
-        q = (worst - best) / (best + 0.05 * self.active_var)
-        return float(q), float(gph[0]), float(gph[1])
-
-
     def contrast(self, step_x, step_y=None, n_phases: int = 3):
         """(contrast, best_phase_x, best_phase_y) with a single global
         phase - the stable form used for the candidate scan."""
@@ -352,32 +233,6 @@ class CellVarContrast:
                     worst = v
         q = (worst - best) / (best + 0.05 * self.active_var)
         return float(q), float(bx), float(by)
-
-    def grid_variance(self, step_x, step_y, phase_x, phase_y):
-        """Mean within-cell variance over active cells (single phase)."""
-        return float(self._cells_variance(step_x, step_y,
-                                          phase_x, phase_y).mean())
-
-    def pair_q(self, step_x: float, step_y: float, n_phases: int = 4) -> float:
-        """Null-corrected local-phase contrast for an (x, y) pair.
-
-        Per-tile phase freedom inflates q for any step (overfit bias), but
-        only a true lattice loses its q when the step is pushed ~19% off.
-        Subtracting the off-lattice q cancels the overfit bias."""
-        q = self.contrast_local(step_x, step_y, n_phases=n_phases)[0]
-        null1 = self.contrast_local(step_x * 1.19, step_y * 1.19,
-                                    n_phases=n_phases)[0]
-        null2 = self.contrast_local(step_x * 0.84, step_y * 0.84,
-                                    n_phases=n_phases)[0]
-        return q - max(null1, null2, 0.0)
-
-    def best_pair(self, pairs, n_phases: int = 4):
-        """Evaluate candidate (step_x, step_y) pairs, return them scored."""
-        out = []
-        for sx, sy in pairs:
-            out.append((float(sx), float(sy), self.pair_q(sx, sy, n_phases)))
-        out.sort(key=lambda r: -r[2])
-        return out
 
     def scored_curve(self, min_step: float = 2.0, max_step=None):
         """Detrended-prominence z curve over square cell sizes."""

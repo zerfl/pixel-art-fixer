@@ -24,7 +24,7 @@ import numpy as np
 
 from .channels import (                                   # noqa: E402
     axis_profiles, band_profiles,
-    PooledProfile, comb_score, rayleigh_score, lattice_refine,
+    PooledProfile, comb_score, rayleigh_score,
     grad_maps, tile_peaks, tiles_ray_z,
     axis_spectrum, spectral_background, spectral_z,
     jpeg_lattice_strength, notch_jpeg)
@@ -49,7 +49,7 @@ def ladder(lo: float = 2.0, hi: float = 64.0, ratio: float = 1.03):
 # ------------------------------------------------------------- evidence
 
 def build_evidence(rgba: np.ndarray, lean: bool = False) -> dict:
-    """Construct channel inputs the way fit_grid does (read-only reuse).
+    """Construct the channel inputs (quantized profiles, tiles, spectra).
 
     lean=True builds only what the ACTIVE (weighted) channels read:
     profiles, tiles and E1 spectra - skipping the duplicate square-packer
@@ -126,18 +126,6 @@ def build_evidence(rgba: np.ndarray, lean: bool = False) -> dict:
     return ev
 
 
-def _band_stouffer(bpps, bands, step):
-    """Stouffer combo of per-band max(comb, rayleigh), as _AxisEvidence.score."""
-    if bands is None or len(bpps) < 2:
-        return 0.0
-    zs = []
-    for pp, prof in zip(bpps, bands):
-        cz = comb_score(pp, step)[0]
-        rz = rayleigh_score(prof, step)[0]
-        zs.append(max(cz, rz))
-    return float(np.sum(zs) / np.sqrt(len(zs)))
-
-
 def channel_scores(ev: dict, axis: str, step: float, only=None) -> dict:
     ax = ev[axis]
     fns = {
@@ -145,8 +133,6 @@ def channel_scores(ev: dict, axis: str, step: float, only=None) -> dict:
         "comb_e2": lambda: comb_score(ax["pp2"], step)[0],
         "ray_e1": lambda: rayleigh_score(ax["e1"], step)[0],
         "ray_e2": lambda: rayleigh_score(ax["e2"], step)[0],
-        "band_e1": lambda: _band_stouffer(ax["bpp1"], ax["bands1"], step),
-        "band_e2": lambda: _band_stouffer(ax["bpp2"], ax["bands2"], step),
         "tile_e1": lambda: tiles_ray_z(ax["tiles1"], step),
         "tile_e2": lambda: tiles_ray_z(ax["tiles2"], step),
         "spec_e1": lambda: spectral_z(*ax["spec1"], step),
@@ -170,9 +156,6 @@ def channel_matrix(ev: dict, axis: str, steps, only=None) -> np.ndarray:
     return np.array(rows)
 
 
-ACTIVE_CHANNELS = None  # filled after WEIGHTS below
-
-
 # ------------------------------------------------------------- extraction
 
 # Fusion rule (from --analyze + fuse_search on the channel table):
@@ -185,19 +168,7 @@ WEIGHTS = {c: 0.0 for c in CHANNELS}
 WEIGHTS.update({"ray_e1": 1.0, "tile_e1": 1.0, "tile_e2": 1.0,
                 "spec_e1": 1.0})
 
-# Rescoring refined steps additionally uses the per-band Stouffer channels:
-# the fused core4 ranks the right PEAK but is too blunt to pick the exact
-# rational step under warp/mush (tile phases are local, spectral bins are
-# coarse); the band combs collapse hard when the step is 1-2% off, which is
-# exactly the sub-peak discrimination refinement needs.
-RESCORE_WEIGHTS = dict(WEIGHTS)
 ACTIVE_CHANNELS = [c for c in CHANNELS if WEIGHTS.get(c, 0.0) > 0.0]
-RESCORE_WEIGHTS.update({"band_e1": 1.0, "band_e2": 1.0})
-
-def _channel_matrices(ev, steps):
-    """Channel score matrices for both axes over the candidate-step ladder."""
-    return channel_matrix(ev, "x", steps), channel_matrix(ev, "y", steps)
-
 
 def fused_curve(mat: np.ndarray) -> np.ndarray:
     """Weighted sum of per-scan max-normalized channels."""
@@ -212,204 +183,4 @@ def fused_curve(mat: np.ndarray) -> np.ndarray:
         fused += WEIGHTS[c] * (col / m)
     return fused
 
-
-def _local_maxima(steps, curve):
-    idx = [i for i in range(len(steps))
-           if curve[i] > 0
-           and curve[i] >= (curve[i - 1] if i > 0 else -1e18)
-           and curve[i] >= (curve[i + 1] if i < len(steps) - 1 else -1e18)]
-    idx.sort(key=lambda i: -curve[i])
-    return idx
-
-
-def _axis_detect(ev, axis, steps, mat):
-    """Pick + refine the step for one axis.
-
-    Returns dict(step, score, steps, curve, rescore) - rescore is reused by
-    the cross-axis reconciliation."""
-    from .channels import exclusive_slot_occupancy
-    ax = ev[axis]
-    extent = ax["extent"]
-    curve = fused_curve(mat)
-
-    # channel normalizers for rescoring refined (off-ladder) steps
-    maxes = np.maximum(mat.max(axis=0), 1e-9)
-    active = [(j, c) for j, c in enumerate(CHANNELS)
-              if RESCORE_WEIGHTS[c] != 0.0]
-    memo = {}
-
-    def rescore(s):
-        key = round(float(s), 4)
-        if key in memo:
-            return memo[key]
-        sc = channel_scores(ev, axis, key, only={c for _j, c in active})
-        v = float(sum(RESCORE_WEIGHTS[c] * max(sc[c], 0.0) / maxes[j]
-                      for j, c in active))
-        memo[key] = v
-        return v
-
-    def snaps(s, span=2):
-        """Integer cell-count snaps around the count implied by s."""
-        out = set()
-        c0 = extent / s
-        for dc in range(-span, span + 1):
-            c = int(round(c0)) + dc
-            if c >= 2 and extent / c >= 1.9:
-                out.add(round(extent / c, 4))
-        return out
-
-    def refine(s0, full=False):
-        """Refined candidates near s0 -> (best step, fused score).
-
-        Seeds: iterated lattice LSQ fits on E1/E2 (single fits crawl by
-        ~0.005/iter and stall - see FINDINGS), a fine geometric scan when
-        `full`, and integer-cell-count snaps of every seed. The fused
-        rescore picks; exact rational steps (extent/c) win by a huge margin
-        whenever the grid truly spans the image."""
-        cands = {round(float(s0), 4)}
-        for prof in (ax["e1"], ax["e2"]):
-            s = float(s0)
-            for _ in range(3):
-                s2 = float(lattice_refine(prof, s))
-                if abs(s2 - s) < 5e-4:
-                    break
-                s = s2
-            cands.add(round(s, 4))
-        if full:
-            for m in np.linspace(0.955, 1.045, 19):
-                cands.add(round(s0 * m, 4))
-        for s in list(cands):
-            cands |= snaps(s, span=3 if full else 2)
-        best = (float(s0), -1e18)
-        for s in sorted(cands):
-            if s < 1.9 or s > extent / 3:
-                continue
-            v = rescore(s)
-            if v > best[1]:
-                best = (float(s), v)
-        return best
-
-    def excl_occ(s_small, s_big):
-        """Occupancy of s_small's lattice slots not shared with s_big."""
-        ph = rayleigh_score(ax["e1"], s_small)[1]
-        return exclusive_slot_occupancy(ax["e1"], s_small, ph, s_big)
-
-    peaks = _local_maxima(steps, curve)
-    if not peaks:
-        return {"step": None, "score": 0.0, "steps": steps,
-                "curve": curve, "rescore": rescore}
-    best_val = curve[peaks[0]]
-
-    # candidate pool: strong fused local maxima, refined (top-2 get the
-    # full fine scan, the rest a light refine)
-    pool = []
-    for rank, i in enumerate(peaks[:6]):
-        if curve[i] < 0.45 * best_val:
-            break
-        pool.append(refine(steps[i], full=(rank < 2)))
-    pool.sort(key=lambda t: -t[1])
-    step, score = pool[0]
-
-    # fundamental check: an integer divisor that keeps most of the fused
-    # score AND populates its own exclusive lattice slots is the real cell
-    # size (content repeats at multiples of the pixel size)
-    improved = True
-    while improved:
-        improved = False
-        for div in (2, 3, 4):
-            sub = step / div
-            if sub < 1.9:
-                continue
-            s_sub, sc_sub = refine(sub)
-            if (sc_sub >= 0.88 * score and abs(s_sub * div - step) < 0.6 * div
-                    and excl_occ(s_sub, step) >= 0.30):
-                step, score = s_sub, sc_sub
-                improved = True
-                break
-
-    # anti-harmonic: if the winner is an integer subdivision of a decent
-    # pool mate but owns no exclusive edge energy, it is a spurious
-    # subdivision (blur-scale periodicity, jpeg 8/3 lattice, ...) - climb up
-    for s_big, sc_big in pool:
-        ratio = s_big / step
-        k = int(round(ratio))
-        if (2 <= k <= 5 and abs(ratio - k) < 0.08 * k
-                and sc_big >= 0.60 * score
-                and excl_occ(step, s_big) < 0.30):
-            step, score = refine(s_big, full=True)
-            break
-
-    return {"step": step, "score": score, "steps": steps,
-            "curve": curve, "rescore": rescore}
-
-
-def detect(rgba: np.ndarray) -> dict:
-    h, w = rgba.shape[:2]
-    ev = build_evidence(rgba)
-    all_steps = np.array(ladder())
-    mx, my = _channel_matrices(ev, all_steps)
-
-    results = {}
-    for axis, extent, mat in (("x", w, mx), ("y", h, my)):
-        max_step = min(max(4.0, extent / 8.0), 64.0)
-        mask = all_steps <= max_step
-        results[axis] = _axis_detect(ev, axis, all_steps[mask], mat[mask])
-
-    rx, ry = results["x"], results["y"]
-    step_x, score_x = rx["step"], rx["score"]
-    step_y, score_y = ry["step"], ry["score"]
-
-    if step_x is None and step_y is None:
-        step_x = step_y = max(1.0, max(w, h) / 128.0)
-        score_x = score_y = 0.0
-    elif step_x is None:
-        step_x, score_x = step_y, score_y
-    elif step_y is None:
-        step_y, score_y = step_x, score_x
-
-    # square-pixel reconciliation: when the axes disagree by a non-integer
-    # ratio, test each axis's step on the other axis with the fused rescore
-    # and adopt the square pair only if it clearly beats keeping both
-    ratio = max(step_x, step_y) / min(step_x, step_y)
-    near_int = abs(ratio - round(ratio)) < 0.10 and round(ratio) >= 2
-    if ratio > 1.02 and not near_int:
-        keep = score_x + score_y
-        best = (None, keep * 1.05)
-        for s in (step_x, step_y):
-            tot = rx["rescore"](s) + ry["rescore"](s)
-            if tot > best[1]:
-                best = (s, tot)
-        if best[0] is not None:
-            step_x = step_y = best[0]
-
-    # cell-count arbitration: when extent/step sits near a half cell the
-    # rounded count is a coin flip; let the fused rescore compare the exact
-    # rationals for both counts instead (grid.py solves this inside the DP
-    # with an integer-step prior; here the channels themselves decide)
-    def pick_count(res, extent, step):
-        c0 = extent / step
-        frac = abs(c0 - round(c0))
-        if frac < 0.2 or res["step"] is None:
-            return int(round(c0)), step
-        lo, hi = int(np.floor(c0)), int(np.ceil(c0))
-        best = (int(round(c0)), step, -1e18)
-        for c in (lo, hi):
-            if c < 1:
-                continue
-            s = extent / c
-            v = res["rescore"](s)
-            if v > best[2]:
-                best = (c, s, v)
-        return best[0], best[1]
-
-    cols, step_x = pick_count(rx, w, step_x)
-    rows, step_y = pick_count(ry, h, step_y)
-
-    cands = sorted(zip(rx["steps"], rx["curve"]), key=lambda t: -t[1])[:8]
-    return {
-        "step_x": float(step_x), "step_y": float(step_y),
-        "cols": int(cols), "rows": int(rows),
-        "phase_x": 0.0, "phase_y": 0.0,
-        "candidates": [(float(s), float(c)) for s, c in cands],
-    }
 
