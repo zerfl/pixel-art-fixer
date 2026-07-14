@@ -18,6 +18,9 @@ dependencies = [
     "Pillow>=9.0",
 ]
 
+[project.optional-dependencies]
+dev = ["pytest>=7"]
+
 [project.urls]
 Homepage = "https://retrodiffusion.ai"
 "Neural Pixel Art Fixer" = "https://retrodiffusion.ai/pixel-art-fixer"
@@ -27,3 +30,6 @@ pixelfixer = "pixelfixer.cli:main"
 
 [tool.setuptools]
 packages = ["pixelfixer"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
