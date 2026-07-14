@@ -229,12 +229,20 @@ def solve_axis(profile: np.ndarray, step: float, phase: float,
 
 def count_cells(profile: np.ndarray, step: float, phase: float,
                 extent: int) -> tuple:
-    """(count, energy_z, spacing_cv): drift-tolerant cell count.
+    """(count, energy_z, spacing_cv): count confirmation + gate metrics.
 
-    axis_chain's count sweep around the step-implied count, plus the gate
+    axis_chain's count sweep around the step-implied count, plus the
     metrics a caller needs to decide whether to trust it: the chain's
-    z-scored edge energy and its spacing coefficient of variation. Pure
-    measurement - the adoption gate lives with the caller."""
+    z-scored edge energy and its spacing coefficient of variation.
+
+    Envelope: targets are a *uniform* lattice, so the chain can only
+    reach boundaries within dev_ratio*step of it. Accumulated drift
+    (raven-class slow drift) pushes true boundaries far beyond that -
+    evaluated against detection's counting stage and rejected there: at
+    the true count the chain scores WORSE than at the modal count,
+    because neither can reach the drifted peaks. Counting under drift
+    needs a local-phase boundary tracker, not this. Confirms counts;
+    does not discover drifted ones."""
     chain = axis_chain(profile, step, phase, extent, "cut")
     if len(chain) < 2:
         return extent / step, -1e9, float("inf")
