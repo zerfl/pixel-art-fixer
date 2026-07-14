@@ -4,9 +4,10 @@ autocorr (banded ACF, 17/26), runlengths (boundary combs, 17/26),
 fusion (sum-fused channels, 17/26), selfsim (shift dissimilarity, 16/26)
 fail on different images; oracle union 18 exact / 26 near.
 
-Stage 1 - consensus: if >=2 proposals agree on the output size (within
-max(1 cell, 1%)), adopt it (autocorr steps preferred for precision,
-median counts of the agreeing proposals).
+Stage 1 - consensus: if >=3 of the 4 proposals agree on the output size
+(within max(1 cell, 1%)) with a sane aspect, adopt the median counts.
+2-of-4 is deliberately not enough: the methods share texture/content
+locks, so a bare majority can be a correlated failure.
 
 Stage 2 - arbitration (real disagreement): per-axis candidate pool from
 all four + autocorr's ranked list, scored by
@@ -85,7 +86,8 @@ def detect(rgba, mode: str = "full", low_memory: bool = False):
             rows = int(round((a["rows"] + b["rows"]) / 2))
             return dict(step_x=float(w / cols), step_y=float(h / rows),
                         cols=cols, rows=rows, phase_x=0.0, phase_y=0.0,
-                        consensus="fast:ac+rl(S)")
+                        consensus="fast:ac+rl(S)",
+                        path="fast", voters=["ac", "rl"])
 
         try:
             props["ss"] = pool.submit(m_ss.detect, rgba).result()
@@ -105,12 +107,15 @@ def detect(rgba, mode: str = "full", low_memory: bool = False):
                     return dict(step_x=a["step_x"], step_y=a["step_y"],
                                 cols=a["cols"], rows=a["rows"],
                                 phase_x=0.0, phase_y=0.0,
-                                consensus=f"fastmode:{names[i]}+{names[j]}")
+                                consensus=f"fastmode:{names[i]}+{names[j]}",
+                                path="fastmode_agree",
+                                voters=[names[i], names[j]])
         a = props.get("ac") or props[names[0]]
         return dict(step_x=a["step_x"], step_y=a["step_y"],
                     cols=a["cols"], rows=a["rows"],
                     phase_x=0.0, phase_y=0.0,
-                    consensus="fastmode:lowconf")
+                    consensus="fastmode:lowconf",
+                    path="fastmode_lowconf", voters=[])
     if "maps_x" not in shared:      # ac thread failed; rebuild serially
         g = A.to_gray(rgba)
         gq = A.median_quant(g)
@@ -132,7 +137,8 @@ def detect(rgba, mode: str = "full", low_memory: bool = False):
             rows = int(np.median([props[n]["rows"] for n in agree]))
             return dict(step_x=float(w / cols), step_y=float(h / rows),
                         cols=cols, rows=rows, phase_x=0.0, phase_y=0.0,
-                        consensus="fast:" + "+".join(agree))
+                        consensus="fast:" + "+".join(agree),
+                        path="fast", voters=list(agree))
 
     # slow evidence needed. The three heavy builds (fused evidence,
     # square-packer curve, distillability tables) are independent - build
@@ -211,7 +217,8 @@ def detect(rgba, mode: str = "full", low_memory: bool = False):
                     cols=cols, rows=rows,
                     phase_x=base.get("phase_x", 0.0),
                     phase_y=base.get("phase_y", 0.0),
-                    consensus="+".join(grp))
+                    consensus="+".join(grp),
+                    path="supermajority", voters=list(grp))
 
     # ---- stage 2: arbitration
     sx_ac, cand_x, ac_x = est_x
@@ -323,4 +330,5 @@ def detect(rgba, mode: str = "full", low_memory: bool = False):
 
     return dict(step_x=float(w / n_cols), step_y=float(h / n_rows),
                 cols=int(round(n_cols)), rows=int(round(n_rows)),
-                phase_x=0.0, phase_y=0.0, consensus="arbitrated")
+                phase_x=0.0, phase_y=0.0, consensus="arbitrated",
+                path="arbitrated", voters=[])

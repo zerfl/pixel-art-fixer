@@ -12,8 +12,11 @@ scipy + cv2 + PIL only).
 result dict:
     cols, rows            predicted native resolution
     step_x, step_y        detected cell size (px)
-    consensus             decision path (fast:… / arbitrated / fastmode:…)
-    confidence            "high" | "medium" | "low"
+    path                  decision path: fast | supermajority | arbitrated
+                          | fastmode_agree | fastmode_lowconf | forced
+    voters                methods that agreed on the adopted size
+    consensus             display string for the decision path
+    confidence            "high" | "medium" | "low" (derived from path)
     png                   reconstructed pixel art, PNG bytes (RGBA)
     detect_s, recon_s     stage timings
 """
@@ -68,7 +71,7 @@ def process(image, mode: str = "full", low_memory: bool = False,
         r = {"step_x": float(force_step), "step_y": float(force_step),
              "cols": max(1, round(w / force_step)),
              "rows": max(1, round(h / force_step)),
-             "consensus": "forced"}
+             "consensus": "forced", "path": "forced", "voters": []}
     else:
         r = detect(rgba, mode=mode, low_memory=low_memory)
     detect_s = time.time() - t0
@@ -79,19 +82,23 @@ def process(image, mode: str = "full", low_memory: bool = False,
                       dark_stroke=dark_stroke)
     recon_s = time.time() - t0
 
-    consensus = str(r.get("consensus", ""))
-    if consensus.startswith("fast:"):
-        confidence = "high"
-    elif consensus in ("arbitrated", "forced") or consensus.startswith("fastmode:") and "+" in consensus:
-        confidence = "medium"
-    else:
-        confidence = "low"
+    # confidence from the structured decision path: agreement of >=2
+    # complementary detectors (fast) or >=3 of 4 (supermajority) is strong
+    # evidence; a lone fast-mode fallback is not
+    path = str(r.get("path", ""))
+    confidence = {
+        "fast": "high", "supermajority": "high",
+        "arbitrated": "medium", "forced": "medium",
+        "fastmode_agree": "medium",
+        "fastmode_lowconf": "low",
+    }.get(path, "medium")
 
     out = {
         "cols": int(r["cols"]), "rows": int(r["rows"]),
         "step_x": round(float(r["step_x"]), 4),
         "step_y": round(float(r["step_y"]), 4),
-        "consensus": consensus, "confidence": confidence,
+        "path": path, "voters": list(r.get("voters", [])),
+        "consensus": str(r.get("consensus", "")), "confidence": confidence,
         "detect_s": round(detect_s, 3), "recon_s": round(recon_s, 3),
     }
     if return_png:

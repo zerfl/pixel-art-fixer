@@ -16,6 +16,8 @@ pub struct CoreResult {
     pub cols: i64,
     pub rows: i64,
     pub consensus: String,
+    pub path: String,
+    pub voters: Vec<String>,
 }
 
 struct Prop {
@@ -62,6 +64,8 @@ pub fn detect_fast(rgba: &[u8], w: usize, h: usize) -> CoreResult {
             cols,
             rows,
             consensus: "fast:ac+rl(S)".into(),
+            path: "fast".into(),
+            voters: vec!["ac".into(), "rl".into()],
         };
     }
 
@@ -87,6 +91,8 @@ pub fn detect_fast(rgba: &[u8], w: usize, h: usize) -> CoreResult {
                     cols: a.cols,
                     rows: a.rows,
                     consensus: format!("fastmode:{}+{}", na, nb),
+                    path: "fastmode_agree".into(),
+                    voters: vec![na.into(), nb.into()],
                 };
             }
         }
@@ -97,6 +103,8 @@ pub fn detect_fast(rgba: &[u8], w: usize, h: usize) -> CoreResult {
         cols: p_ac.cols,
         rows: p_ac.rows,
         consensus: "fastmode:lowconf".into(),
+        path: "fastmode_lowconf".into(),
+        voters: Vec::new(),
     }
 }
 
@@ -169,6 +177,8 @@ pub fn detect_full(rgba: &[u8], w: usize, h: usize) -> CoreResult {
             cols,
             rows,
             consensus: "fast:ac+rl(S)".into(),
+            path: "fast".into(),
+            voters: vec!["ac".into(), "rl".into()],
         };
     }
     let ss = selfsim::detect(rgba, w, h);
@@ -201,6 +211,8 @@ pub fn detect_full(rgba: &[u8], w: usize, h: usize) -> CoreResult {
                 cols,
                 rows,
                 consensus: format!("fast:{}", agree.join("+")),
+                path: "fast".into(),
+                voters: agree.iter().map(|s| s.to_string()).collect(),
             };
         }
     }
@@ -296,6 +308,8 @@ pub fn detect_full(rgba: &[u8], w: usize, h: usize) -> CoreResult {
                     cols,
                     rows,
                     consensus: names.join("+"),
+                    path: "supermajority".into(),
+                    voters: names.iter().map(|s| s.to_string()).collect(),
                 };
             }
         }
@@ -431,5 +445,7 @@ pub fn detect_full(rgba: &[u8], w: usize, h: usize) -> CoreResult {
         cols: n_cols.round_ties_even().max(1.0) as i64,
         rows: n_rows.round_ties_even().max(1.0) as i64,
         consensus: "arbitrated".into(),
+        path: "arbitrated".into(),
+        voters: Vec::new(),
     }
 }

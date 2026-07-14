@@ -1,7 +1,7 @@
 {
  "dragon.png": {
   "cols": 359,
-  "confidence": "low",
+  "confidence": "high",
   "consensus": "rl+ss+fu",
   "rows": 268,
   "step_x": 4.0334,
@@ -17,7 +17,7 @@
  },
  "koi-pond.png": {
   "cols": 115,
-  "confidence": "low",
+  "confidence": "high",
   "consensus": "ac+ss+fu",
   "rows": 116,
   "step_x": 10.9043,

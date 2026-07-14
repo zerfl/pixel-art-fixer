@@ -62,9 +62,9 @@ def main() -> int:
                 a, b = float(py[k]), float(rs[k])
                 if abs(a - b) > 1e-3 * max(abs(a), abs(b), 1e-9):
                     problems.append(f"{k}: py {a:.4f} rs {b:.4f}")
-            if str(py.get("consensus")) != str(rs.get("consensus")):
-                problems.append(f"consensus: py {py.get('consensus')!r} "
-                                f"rs {rs.get('consensus')!r}")
+            for k in ("consensus", "path"):
+                if str(py.get(k)) != str(rs.get(k)):
+                    problems.append(f"{k}: py {py.get(k)!r} rs {rs.get(k)!r}")
             tag = f"{path.name}/{mode}"
             if problems:
                 failures += 1

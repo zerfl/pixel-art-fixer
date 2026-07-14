@@ -1,5 +1,19 @@
 use pixelfixer::{autocorr, core, reconstruct, runlengths, selfsim};
 
+fn voters_json(voters: &[String]) -> String {
+    let items: Vec<String> = voters.iter().map(|v| format!("{:?}", v)).collect();
+    format!("[{}]", items.join(", "))
+}
+
+/// Mirrors pixelfixer/api.py: confidence from the structured decision path.
+fn confidence(path: &str) -> &'static str {
+    match path {
+        "fast" | "supermajority" => "high",
+        "fastmode_lowconf" => "low",
+        _ => "medium",
+    }
+}
+
 /// Peak working-set size (bytes) of this process, via psapi.
 fn peak_rss() -> u64 {
     #[repr(C)]
@@ -108,9 +122,10 @@ fn main() {
                 fail(&format!("cannot write output: {}", e));
             }
             println!(
-                "{{\"file\": {:?}, \"cols\": {}, \"rows\": {}, \"step_x\": {:.4}, \"step_y\": {:.4}, \"consensus\": {:?}, \"mode\": {:?}, \"detect_s\": {:.3}, \"recon_s\": {:.3}, \"peak_rss_mb\": {:.1}}}",
-                path, r.cols, r.rows, d.step_x, d.step_y, d.consensus, mode,
-                detect_s, recon_s, peak_rss() as f64 / 1048576.0
+                "{{\"file\": {:?}, \"cols\": {}, \"rows\": {}, \"step_x\": {:.4}, \"step_y\": {:.4}, \"path\": {:?}, \"voters\": {}, \"consensus\": {:?}, \"confidence\": {:?}, \"mode\": {:?}, \"detect_s\": {:.3}, \"recon_s\": {:.3}, \"peak_rss_mb\": {:.1}}}",
+                path, r.cols, r.rows, d.step_x, d.step_y, d.path,
+                voters_json(&d.voters), d.consensus, confidence(&d.path),
+                mode, detect_s, recon_s, peak_rss() as f64 / 1048576.0
             );
         }
         "recon" => {
@@ -172,8 +187,9 @@ fn main() {
                 };
                 let dt = t0.elapsed().as_secs_f64();
                 println!(
-                    "{{\"file\": {:?}, \"step_x\": {:.6}, \"step_y\": {:.6}, \"cols\": {}, \"rows\": {}, \"consensus\": {:?}, \"secs\": {:.3}}}",
-                    path, d.step_x, d.step_y, d.cols, d.rows, d.consensus, dt
+                    "{{\"file\": {:?}, \"step_x\": {:.6}, \"step_y\": {:.6}, \"cols\": {}, \"rows\": {}, \"path\": {:?}, \"voters\": {}, \"consensus\": {:?}, \"secs\": {:.3}}}",
+                    path, d.step_x, d.step_y, d.cols, d.rows, d.path,
+                    voters_json(&d.voters), d.consensus, dt
                 );
             }
         }
