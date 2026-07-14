@@ -1,6 +1,6 @@
 {
  "dragon.png": {
-  "sha256": "3193c1815f6e14b6509fcc1a68133bf0fcd4c0659e155a1b6de76f114b352c50",
+  "sha256": "8f77553a1c35a2c727395575116ddd6c606733a7b089e1da77b9fc8073aacd37",
   "shape": [
    268,
    359,
@@ -8,7 +8,7 @@
   ]
  },
  "frog.png": {
-  "sha256": "c44a72187201a56850e826d9f4a7bfd5cea98e642980cfd81291871e3ced3b40",
+  "sha256": "d0e4b99aee001ee9035bb50ddfff5d819d23f94aa5c8e34df2fec10006c3ad17",
   "shape": [
    118,
    121,
@@ -16,7 +16,7 @@
   ]
  },
  "koi-pond.png": {
-  "sha256": "f01b9b17502701729eac6243023f3665c24f8da9a3c2cbbbcc8e5975c4e90848",
+  "sha256": "b189b545e491ace6919ac2712621dd1e2363e8ea0404550f62e8bc9d5345cb9b",
   "shape": [
    116,
    115,
@@ -24,7 +24,7 @@
   ]
  },
  "lighthouse.png": {
-  "sha256": "da1c43e502a209204cb367dd6027fce5fbbac519785c8e11bc53b0b6bab57fe4",
+  "sha256": "ea7dccc34ef7f9ba7f67741ef7585e1f85c5d06b2cec3b2440f846e124df4277",
   "shape": [
    138,
    104,

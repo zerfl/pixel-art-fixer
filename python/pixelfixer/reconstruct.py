@@ -18,8 +18,11 @@ Lessons folded in from phase-aware cell pooling and from pixel-snapper:
 
 from __future__ import annotations
 
+from typing import NamedTuple, Optional
+
 import numpy as np
 
+from . import lattice
 from .lattice import comb_phase
 
 
@@ -219,24 +222,28 @@ def _warped_cell_index(w, h, xs_bands, x_edges, ys_bands, y_edges,
 
 
 
-def reconstruct(rgba: np.ndarray, step_x: float, step_y: float,
-                cols: int, rows: int,
-                palette_snap: bool = False,
-                use_phase: bool = True,
-                use_snap: bool = True,
-                color: str = "mode",
-                dark_stroke: bool = False,
-                std_thresh: float = 0.085) -> np.ndarray:
-    """Detected grid -> native pixel art (uint8 RGBA (rows, cols, 4)).
+class CutPlan(NamedTuple):
+    """The grid a reconstruction will actually pool over."""
+    xs: np.ndarray                  # (cols+1,) straight cuts
+    ys: np.ndarray                  # (rows+1,)
+    cell: np.ndarray                # (h*w,) per-pixel cell index
+    ncx: int
+    ncy: int
+    x_bands: Optional[tuple]        # (band_edges, cuts_per_band) if warped
+    y_bands: Optional[tuple]        # cuts were adopted, else None
 
-    Defaults match the shipping callers (api.process, the CLI, the Rust
-    core): binned-mode pooling, no palette snap.
 
-    color: "mode" (default-best: 5-bit binned local mode, center-weighted
-    votes, global bin means) | "cw" center-weighted mean | "auto" cw with
-    center-pixel for busy cells. dark_stroke: opt-in 1px-outline re-vote
-    (perceptual feature for AI mixels; hurts exact-GT metrics on jittered
-    synthetics because leaked outline pixels belong to neighbor cells)."""
+def plan_cuts(rgba: np.ndarray, step_x: float, step_y: float,
+              cols: int, rows: int,
+              use_phase: bool = True,
+              use_snap: bool = True) -> CutPlan:
+    """Solve phase and place the cuts for a detected grid.
+
+    Candidate cut sets per axis - gradient-snapped, phase-lattice, phase-0
+    lattice, and the elastic-chain DP - compete on within-cell variance,
+    so a candidate is adopted only when it measurably wins. Banded (warped)
+    refinement is evaluated the same way. This is the single source of the
+    grid: reconstruction pools over it and the CLI overlay renders it."""
     h, w = rgba.shape[:2]
     sat = _Sat(rgba)
 
@@ -256,8 +263,9 @@ def reconstruct(rgba: np.ndarray, step_x: float, step_y: float,
         prof_y = np.zeros_like(prof_y)
 
     # candidate cut sets per axis: snapped / phase-lattice / phase-0
-    # lattice (the legacy extractor). The within-cell variance objective
-    # picks per axis, so this can only match or beat the legacy grid.
+    # lattice (the legacy extractor) / elastic-chain DP. The within-cell
+    # variance objective picks per axis (first minimum wins ties), so this
+    # can only match or beat the legacy grid.
     flat_x = np.zeros_like(prof_x)
     flat_y = np.zeros_like(prof_y)
     cand_x = [_snapped_cuts(prof_x, step_x, px, w, cols),
@@ -266,6 +274,12 @@ def reconstruct(rgba: np.ndarray, step_x: float, step_y: float,
     cand_y = [_snapped_cuts(prof_y, step_y, py, h, rows),
               _snapped_cuts(flat_y, step_y, py, h, rows),
               _snapped_cuts(flat_y, step_y, 0.0, h, rows)]
+    dp_x = lattice.solve_axis(prof_x, step_x, px, w, cols)
+    dp_y = lattice.solve_axis(prof_y, step_y, py, h, rows)
+    if dp_x is not None:
+        cand_x.append(dp_x)
+    if dp_y is not None:
+        cand_y.append(dp_y)
     xs = min(cand_x, key=lambda c: sat.cell_var(c, cand_y[2]))
     ys = min(cand_y, key=lambda c: sat.cell_var(xs, c))
 
@@ -291,6 +305,7 @@ def reconstruct(rgba: np.ndarray, step_x: float, step_y: float,
 
     # banded (warped) refinement: adopt only when it measurably reduces
     # within-cell variance (blocks/warp cases; straight grids unaffected)
+    x_bands = y_bands = None
     if use_snap:
         x_edges, xs_b = _banded_cuts(rgba, xs, step_x, 0)
         y_edges, ys_b = _banded_cuts(rgba, ys, step_y, 1)
@@ -300,6 +315,43 @@ def reconstruct(rgba: np.ndarray, step_x: float, step_y: float,
             cell_w = (iyw * ncx + ixw).ravel()
             if _pooled_var(cell_w) < 0.995 * _pooled_var(cell):
                 cell = cell_w
+                x_bands = (x_edges, xs_b)
+                y_bands = (y_edges, ys_b)
+
+    return CutPlan(xs=xs, ys=ys, cell=cell, ncx=ncx, ncy=ncy,
+                   x_bands=x_bands, y_bands=y_bands)
+
+
+def reconstruct(rgba: np.ndarray, step_x: float, step_y: float,
+                cols: int, rows: int,
+                palette_snap: bool = False,
+                use_phase: bool = True,
+                use_snap: bool = True,
+                color: str = "mode",
+                dark_stroke: bool = False,
+                std_thresh: float = 0.085) -> np.ndarray:
+    """Detected grid -> native pixel art (uint8 RGBA (rows, cols, 4)).
+
+    Defaults match the shipping callers (api.process, the CLI, the Rust
+    core): binned-mode pooling, no palette snap.
+
+    color: "mode" (default-best: 5-bit binned local mode, center-weighted
+    votes, global bin means) | "cw" center-weighted mean | "auto" cw with
+    center-pixel for busy cells. dark_stroke: opt-in 1px-outline re-vote
+    (perceptual feature for AI mixels; hurts exact-GT metrics on jittered
+    synthetics because leaked outline pixels belong to neighbor cells)."""
+    plan = plan_cuts(rgba, step_x, step_y, cols, rows,
+                     use_phase=use_phase, use_snap=use_snap)
+    h, w = rgba.shape[:2]
+    xs, ys, cell = plan.xs, plan.ys, plan.cell
+    ncx, ncy = plan.ncx, plan.ncy
+    n = ncx * ncy
+    ix = np.clip(np.searchsorted(xs, np.arange(w), side="right") - 1,
+                 0, ncx - 1)
+    iy = np.clip(np.searchsorted(ys, np.arange(h), side="right") - 1,
+                 0, ncy - 1)
+
+    rgb = rgba[..., :3].reshape(-1, 3).astype(np.float64) / 255.0
 
     # center weights: triangular within each cell span
     cx_lo = xs[ix]
