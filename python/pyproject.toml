@@ -33,3 +33,6 @@ packages = ["pixelfixer"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = [
+    "golden: behavior-pin tests against examples/ snapshots (slower)",
+]

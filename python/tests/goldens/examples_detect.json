@@ -1,0 +1,34 @@
+{
+ "dragon.png": {
+  "cols": 359,
+  "confidence": "low",
+  "consensus": "rl+ss+fu",
+  "rows": 268,
+  "step_x": 4.0334,
+  "step_y": 4.0522
+ },
+ "frog.png": {
+  "cols": 121,
+  "confidence": "medium",
+  "consensus": "arbitrated",
+  "rows": 118,
+  "step_x": 10.3731,
+  "step_y": 10.6207
+ },
+ "koi-pond.png": {
+  "cols": 115,
+  "confidence": "low",
+  "consensus": "ac+ss+fu",
+  "rows": 116,
+  "step_x": 10.9043,
+  "step_y": 10.8103
+ },
+ "lighthouse.png": {
+  "cols": 104,
+  "confidence": "high",
+  "consensus": "fast:ac+rl(S)",
+  "rows": 138,
+  "step_x": 10.4423,
+  "step_y": 10.4928
+ }
+}

@@ -1,0 +1,77 @@
+{
+ "bicub": {
+  "cols": 48,
+  "rows": 48,
+  "tol": 1
+ },
+ "bilin": {
+  "cols": 56,
+  "rows": 56,
+  "tol": 1
+ },
+ "bilin_jpeg_noise": {
+  "cols": 56,
+  "rows": 56,
+  "tol": 2
+ },
+ "bilin_phase": {
+  "cols": 72,
+  "rows": 72,
+  "tol": 1
+ },
+ "drift_bicub": {
+  "cols": 88,
+  "rows": 64,
+  "tol": 2
+ },
+ "drift_bicub_big": {
+  "cols": 112,
+  "rows": 64,
+  "tol": 2
+ },
+ "drift_nn": {
+  "cols": 96,
+  "rows": 72,
+  "tol": 2
+ },
+ "drift_nn_big": {
+  "cols": 128,
+  "rows": 72,
+  "tol": 1
+ },
+ "nn_frac": {
+  "cols": 72,
+  "rows": 72,
+  "tol": 0
+ },
+ "nn_frac_phase": {
+  "cols": 56,
+  "rows": 64,
+  "tol": 0
+ },
+ "nn_int": {
+  "cols": 64,
+  "rows": 64,
+  "tol": 0
+ },
+ "nn_jpeg": {
+  "cols": 72,
+  "rows": 72,
+  "tol": 1
+ },
+ "nn_rect_cells": {
+  "cols": 64,
+  "rows": 48,
+  "tol": 0
+ },
+ "nn_weird_aspect": {
+  "cols": 56,
+  "rows": 48,
+  "tol": 1
+ },
+ "small_step": {
+  "cols": 100,
+  "rows": 100,
+  "tol": 1
+ }
+}
